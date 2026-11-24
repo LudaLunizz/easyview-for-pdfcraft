@@ -6,29 +6,29 @@ A "viewer mode" for [PdfCraft](https://github.com/storytold/pdfcraft): a strippe
 
 PdfCraft has no plugin system, so this ships as a source patch.
 
-## Status: v0.2.2; viewer mode tested in the headless UI harness and by hand in a real window (19 Nov 2026); "my set" and "open my set at startup" (21 Nov 2026) tested in the UI harness only so far. v0.2.1 (21 Nov 2026) fixes 5 bugs (#16), each with a UI-harness test, not yet tried by hand. v0.2.2 (21 Nov 2026) fixes the web (wasm) build that v0.2.1 broke (#18). v0.2.3 (21 Nov 2026): "Save open tabs as my set" now works from the Home tab too, and CI builds the patch (wasm check and the viewer mode tests) on every change (#20). v0.2.4 (24 Nov 2026): moved to PdfCraft 0.22.0 (#22); the patch itself is unchanged apart from line offsets.
+## Status: v0.2.4 (latest release); viewer mode tested in the headless UI harness and by hand in a real window (19 Nov 2026); "my set" and "open my set at startup" (21 Nov 2026) tested in the UI harness only so far. v0.2.1 (21 Nov 2026) fixes 5 bugs (#16), each with a UI-harness test, not yet tried by hand. v0.2.2 (21 Nov 2026) fixes the web (wasm) build that v0.2.1 broke (#18). v0.2.3 (21 Nov 2026): "Save open tabs as my set" now works from the Home tab too, and CI builds the patch (wasm check and the viewer mode tests) on every change (#20). v0.2.4 (24 Nov 2026): moved to PdfCraft 0.22.0 (#22); the patch itself is unchanged apart from line offsets. **Unreleased (24 Nov 2026): ported to PdfCraft main (#26)**, which rebuilt its window; the buttons now sit in PdfCraft's own title bar (see below). For PdfCraft 0.22.0, use the [v0.2.4 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.2.4) patch.
 
-- **Turn on:** the eye button in the title bar, View ▸ Viewer mode, or Ctrl+E (⌘E on macOS). **Turn off:** the crossed-out eye in the strip, Ctrl+E or Esc.
+- **Turn on:** the eye button in the title bar, View ▸ Viewer mode, or Ctrl+E (⌘E on macOS). **Turn off:** the crossed-out eye in the title bar, Ctrl+E or Esc. Viewer mode keeps the title bar with its tabs and the pages; the mode bar, the side rail, the panels and the quick toolbar go away.
 - **Tabs:** click to switch; close with the ×, a middle click, Ctrl+W or the right-click menu (unsaved changes ask first); Ctrl+Tab / Ctrl+Shift+Tab step through them.
 - **Pages:** Page Up/Down, Home/End, arrows and the wheel work as usual.
-- **My set (the PDFs you read every day):** open them, then press the bookmark button in the viewer strip (or View ▸ Save open tabs as my set). From then on the files button next to it (or View ▸ Open my set in viewer mode) opens them all together in viewer mode. Files already open are not opened twice; moved or deleted files are reported. The set is kept in PdfCraft's own settings, as absolute paths; files never saved to disk are left out.
-- **My set at startup:** View ▸ Open my set at startup (a checkbox, off by default) opens the set in viewer mode whenever PdfCraft starts without a file. A PDF you double-click still opens alone.
+- **My set (the PDFs you read every day):** open them, then press the bookmark button in the title bar (in viewer mode) (or View ▸ My set ▸ Save open tabs as my set). From then on the files button next to it (or View ▸ My set ▸ Open my set in viewer mode) opens them all together in viewer mode. Files already open are not opened twice; moved or deleted files are reported. The set is kept in PdfCraft's own settings, as absolute paths; files never saved to disk are left out. A set saved with the PdfCraft 0.22.0 build comes over when PdfCraft moves its old settings file to the new one.
+- **My set at startup:** View ▸ My set ▸ Open my set at startup (a checkbox, off by default) opens the set in viewer mode whenever PdfCraft starts without a file. A PDF you double-click still opens alone.
 - These are registered commands (`view.viewer_mode`, `view.viewer_set.open`, `view.viewer_set.save`, `view.viewer_set.at_start`), so they are in the palette and the shortcuts list too.
-- Twelve UI tests in `crates/ui-egui/tests/it/viewer_mode.rs` pass. Tried by hand in a real window by the maintainer: no issues found.
+- Fourteen UI tests in `crates/ui-egui/tests/it/viewer_mode.rs` pass on PdfCraft main. The 0.22.0 version was tried by hand in a real window by the maintainer; the port to main is tested in the UI harness only so far.
 
 ## Apply
 
-Made against PdfCraft `storytold/pdfcraft` at tag `v0.22.0` (commit `ac140f8`, workspace version 0.22.0).
+Made against PdfCraft `storytold/pdfcraft` main at commit `6e91067` (24 Nov 2026, after v0.22.0). For PdfCraft 0.22.0 itself, take `0001-viewer-mode.patch` from the [v0.2.4 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.2.4) and check out `v0.22.0` instead.
 
 ```bash
 git clone https://github.com/storytold/pdfcraft
 cd pdfcraft
-git checkout v0.22.0
+git checkout 6e910675c68dd5092e889065cfe8d0274c1b2742
 git apply /path/to/patches/0001-viewer-mode.patch
 cargo check -p pdfcraft-ui-egui
 ```
 
-The twelve viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 21 Nov 2026), and CI runs them on every change. On a newer PdfCraft the patch may need small changes; the first one to expect is the Esc handling in `crates/ui-egui/src/app/keys.rs`.
+The fourteen viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 24 Nov 2026), and CI runs them on every change. On a newer PdfCraft the patch may need changes; the places it touches most are the window shell (`crates/ui-egui/src/chrome.rs`), the dock (`crates/ui-egui/src/panels/side_panels.rs`) and the settings (`crates/ui-egui/src/app/settings.rs`).
 
 ## License
 
