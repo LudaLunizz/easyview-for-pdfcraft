@@ -6,7 +6,7 @@ A "viewer mode" for [PdfCraft](https://github.com/storytold/pdfcraft): a strippe
 
 PdfCraft has no plugin system, so this ships as a source patch.
 
-## Status: v0.2.2; viewer mode tested in the headless UI harness and by hand in a real window (19 Nov 2026); "my set" and "open my set at startup" (21 Nov 2026) tested in the UI harness only so far. v0.2.1 (21 Nov 2026) fixes 5 bugs (#16), each with a UI-harness test, not yet tried by hand. v0.2.2 (21 Nov 2026) fixes the web (wasm) build that v0.2.1 broke (#18). v0.2.3 (21 Nov 2026): "Save open tabs as my set" now works from the Home tab too, and CI builds the patch (wasm check and the viewer mode tests) on every change (#20)
+## Status: v0.2.2; viewer mode tested in the headless UI harness and by hand in a real window (19 Nov 2026); "my set" and "open my set at startup" (21 Nov 2026) tested in the UI harness only so far. v0.2.1 (21 Nov 2026) fixes 5 bugs (#16), each with a UI-harness test, not yet tried by hand. v0.2.2 (21 Nov 2026) fixes the web (wasm) build that v0.2.1 broke (#18). v0.2.3 (21 Nov 2026): "Save open tabs as my set" now works from the Home tab too, and CI builds the patch (wasm check and the viewer mode tests) on every change (#20). v0.2.4 (24 Nov 2026): moved to PdfCraft 0.22.0 (#22); the patch itself is unchanged apart from line offsets.
 
 - **Turn on:** the eye button in the title bar, View ▸ Viewer mode, or Ctrl+E (⌘E on macOS). **Turn off:** the crossed-out eye in the strip, Ctrl+E or Esc.
 - **Tabs:** click to switch; close with the ×, a middle click, Ctrl+W or the right-click menu (unsaved changes ask first); Ctrl+Tab / Ctrl+Shift+Tab step through them.
