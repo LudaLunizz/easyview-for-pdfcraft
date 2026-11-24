@@ -7,8 +7,8 @@
 #           check runs in a temporary folder that is removed afterwards
 set -euo pipefail
 
-# The PdfCraft commit the patch is made against; keep in step with the README.
-PINNED=ac140f809d554981a5276d748e6193fcf4d4bdfa
+# The PdfCraft commit the patch is made against (PdfCraft main, 24 Nov 2026); keep in step with the README.
+PINNED=6e910675c68dd5092e889065cfe8d0274c1b2742
 
 patch="$(cd "$(dirname "$0")/.." && pwd)/patches/0001-viewer-mode.patch"
 if [ -n "${2:-}" ]; then

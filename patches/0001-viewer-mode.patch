@@ -1,20 +1,20 @@
 diff --git a/apps/pdfcraft/src/main.rs b/apps/pdfcraft/src/main.rs
-index 784cd68f4..49c511a52 100644
+index 120068f4a..fc1a4e4a0 100644
 --- a/apps/pdfcraft/src/main.rs
 +++ b/apps/pdfcraft/src/main.rs
-@@ -543,6 +543,7 @@ fn app_creator<'a>(
+@@ -576,6 +576,7 @@ fn app_creator<'a>(
              // With the preference on, last session's files come back first; files named on
              // the command line open after them, in front (#442).
              app.reopen_last_files(&files);
-+            app.open_viewer_set_at_start(&files);
++            app.open_viewer_set_at_start(&cc.egui_ctx, &files);
              startup::open_files(&mut app, &files, two_paged);
          }
          for (k, v) in options {
 diff --git a/crates/engine/src/commands.rs b/crates/engine/src/commands.rs
-index eae8a53e4..694cd48eb 100644
+index f65a21925..44c86ecf3 100644
 --- a/crates/engine/src/commands.rs
 +++ b/crates/engine/src/commands.rs
-@@ -241,6 +241,13 @@ pub const COMMANDS: &[CommandSpec] = &[
+@@ -255,6 +255,13 @@ pub const COMMANDS: &[CommandSpec] = &[
      c("edit.snapshot", "Take a snapshot", EDIT, None, Copying, "camera"),
      c("view.full_screen", "Full screen mode", VIEW, Some(Shortcut::cmd("L")), Document, "maximize"),
      c("view.read_mode", "Read mode", VIEW, Some(Shortcut { command: true, shift: false, mac_ctrl: true, key: "H" }), Document, "book-open"),
@@ -29,36 +29,39 @@ index eae8a53e4..694cd48eb 100644
      // a tab's right-click menu also splits right or down with any tab.
      c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index d74ed942f..d26abbcca 100644
+index 553cf1f8b..7b2aff4bf 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -332,6 +332,7 @@ impl PdfCraftApp {
-             pending_full_screen: None,
+@@ -511,6 +511,7 @@ impl PdfCraftApp {
+             pending_link: None,
              pending_window: None,
              pending_remote_link: None,
 +            viewer_mode: Default::default(),
-             protect_draft: Default::default(),
-             text_style_draft: Default::default(),
-             boxes_draft: Default::default(),
-@@ -434,7 +435,95 @@ impl PdfCraftApp {
+         }
+     }
  
-     /// Read mode and full screen hide the hotbar (the quick tools), and its tools window with it.
+@@ -585,9 +586,97 @@ impl PdfCraftApp {
+         }
+     }
+ 
+-    /// Read mode and full screen hide the hotbar (the quick tools), and its tools window with it.
++    /// Read mode, full screen and viewer mode hide the hotbar (the quick tools), and its tools window with it.
      pub(crate) fn hotbar_hidden(&self) -> bool {
--        self.mode == crate::Mode::Read || self.full_screen
-+        self.mode == crate::Mode::Read || self.full_screen || self.viewer_mode.enabled
+-        self.mode == crate::Mode::Read || self.screen_mode.body_only()
++        self.mode == crate::Mode::Read || self.screen_mode.body_only() || self.viewer_mode.enabled
 +    }
 +
-+    /// Toggle between Full UI and Viewer mode (clean multi-PDF viewer).
-+    pub fn toggle_viewer_mode(&mut self) {
-+        self.set_viewer_mode(!self.viewer_mode.enabled);
++    /// Toggle between the full interface and viewer mode (a clean multi-PDF viewer).
++    pub fn toggle_viewer_mode(&mut self, ctx: &egui::Context) {
++        self.set_viewer_mode(ctx, !self.viewer_mode.enabled);
 +    }
 +
 +    /// Viewer mode hides the quick tools, so entering it puts the current tool down, as Read mode
 +    /// does: a hidden Highlight or Edit text tool would otherwise still act on a click.
-+    pub fn set_viewer_mode(&mut self, on: bool) {
++    pub fn set_viewer_mode(&mut self, ctx: &egui::Context, on: bool) {
 +        if on && !self.viewer_mode.enabled {
 +            if matches!(self.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText) {
-+                self.put_down_edit_text();
++                self.put_down_edit_text(ctx);
 +            } else {
 +                self.quick_tool = crate::QuickTool::Select;
 +            }
@@ -66,9 +69,15 @@ index d74ed942f..d26abbcca 100644
 +        self.viewer_mode.enabled = on;
 +    }
 +
++    /// Viewer mode shows the window bare: the title bar with its tabs and the pages, no mode bar,
++    /// rail, panels or quick toolbar. Full screen hides it (the page alone shows there).
++    pub(crate) fn viewer_bare(&self) -> bool {
++        self.viewer_mode.enabled && !self.full_screen()
++    }
++
 +    /// Keep the files open now (those saved to disk) as "my set" for `open_viewer_set`.
 +    pub fn save_viewer_set(&mut self) {
-+        let set: Vec<String> = self.open_session().files.into_iter().map(|f| f.path).collect();
++        let set: Vec<String> = self.open_session().documents.into_iter().map(|d| d.path).collect();
 +        // Only unsaved documents open: keep the set there is rather than wipe it.
 +        if set.is_empty() {
 +            self.notify("None of the open tabs is saved to disk: your set was kept");
@@ -81,14 +90,14 @@ index d74ed942f..d26abbcca 100644
 +
 +    /// At startup: open "my set" in viewer mode when that is switched on and no file was named
 +    /// to open (a double-clicked PDF opens alone).
-+    pub fn open_viewer_set_at_start(&mut self, files: &[String]) {
++    pub fn open_viewer_set_at_start(&mut self, ctx: &egui::Context, files: &[String]) {
 +        if self.viewer_mode.at_start && files.is_empty() && !self.viewer_mode.set.is_empty() {
-+            self.open_viewer_set();
++            self.open_viewer_set(ctx);
 +        }
 +    }
 +
 +    /// Open every file of "my set" (a tab already showing one is reused) and switch to viewer mode.
-+    pub fn open_viewer_set(&mut self) {
++    pub fn open_viewer_set(&mut self, ctx: &egui::Context) {
 +        if self.viewer_mode.set.is_empty() {
 +            self.notify("No set saved yet: open your files, then Save open tabs as my set");
 +            return;
@@ -116,12 +125,6 @@ index d74ed942f..d26abbcca 100644
 +                    p.activate = false;
 +                }
 +            }
-+            // Past the worker's queue too (a set of more than 16), and one at its password prompt.
-+            for d in &mut self.deferred_opens {
-+                if behind(Some(&d.path)) {
-+                    d.activate = false;
-+                }
-+            }
 +            if let Some(prompt) = self.password_prompt.as_mut().filter(|p| behind(p.path.as_deref())) {
 +                prompt.activate = false;
 +            }
@@ -130,388 +133,276 @@ index d74ed942f..d26abbcca 100644
 +            self.active = Some(i);
 +            self.combine_tab.focused = false;
 +        }
-+        self.set_viewer_mode(true);
++        self.set_viewer_mode(ctx, true);
 +        if missing > 0 {
 +            self.notify(format!("{missing} file(s) of your set were not found"));
 +        }
      }
  
      /// The pages are covered, and no page key reaches them, a menu click's included: by a dialog or
-@@ -876,6 +965,26 @@ impl PdfCraftApp {
-         if self.draws_window_frame() {
-             window_controls::resize_edges(&ctx);
-         }
-+        // Viewer mode: the tab strip and the pages, none of the rest of the chrome.
-+        if self.viewer_mode.enabled {
-+            chrome::viewer_tab_strip(self, ui);
-+            let t = theme::Tokens::get(&ctx);
-+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.pasteboard)).show(ui, |ui| {
-+                panes::page_area(self, ui);
-+            });
-+            // FitWindow and CenterWindow too, or they wait and resize the window on leaving.
-+            self.window_preferences_frame(&ctx);
-+            palette::show(self, &ctx);
-+            dialogs::show(self, &ctx);
-+            self.show_progress(&ctx);
-+            widgets::toast(self, &ctx);
-+            self.finish_render_frame(&ctx);
-+            if let Some(mut control) = self.control.take() {
-+                control.finish_frame(&ctx, self);
-+                self.control = Some(control);
-+            }
-+            return;
-+        }
-         chrome::tab_strip(self, ui);
-         // A document can hide the toolbars, the menu and the panels around it in its tab (ISO
-         // 32000-2 Table 147); the tab strip stays, and F8 brings the rest back (`viewer_prefs`).
-diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
-index 81c65a2b0..0a7a67e27 100644
---- a/crates/ui-egui/src/app/files.rs
-+++ b/crates/ui-egui/src/app/files.rs
-@@ -171,6 +171,11 @@ impl PdfCraftApp {
-         while self.deferred_opens.is_empty() && self.pending_opens.len() < self.open_slots() {
-             let Some(next) = queue.pop_front() else { break };
-             self.open_file_request(&next.path, next.after_open, next.then, next.display_override);
-+            if !next.activate
-+                && let Some(pending) = self.pending_opens.iter_mut().find(|p| p.path.as_deref().is_some_and(|p| same_file(p, &next.path)))
-+            {
-+                pending.activate = false;
-+            }
-         }
-         // A file put back (the queue filled again) stays ahead of the ones behind it.
-         self.deferred_opens.append(&mut queue);
-@@ -956,7 +961,7 @@ impl PdfCraftApp {
-             // The worker queue is bounded. A long file list (a launch behind a password prompt,
-             // or many files at once) waits here, in order, and is submitted as opens finish.
-             if self.pending_opens.len() >= self.open_slots() || !self.deferred_opens.is_empty() {
--                self.deferred_opens.push_back(DeferredOpen { path: path.to_string(), after_open, then, display_override });
-+                self.deferred_opens.push_back(DeferredOpen { path: path.to_string(), after_open, then, display_override, activate: true });
-                 return OpenOutcome::Pending;
-             }
-             match self.schedule_open(OpenRequest {
 diff --git a/crates/ui-egui/src/app/keys.rs b/crates/ui-egui/src/app/keys.rs
-index d85470951..706b143e7 100644
+index e8fc96fc1..029610222 100644
 --- a/crates/ui-egui/src/app/keys.rs
 +++ b/crates/ui-egui/src/app/keys.rs
-@@ -60,6 +60,16 @@ impl PdfCraftApp {
+@@ -23,14 +23,18 @@ impl PdfCraftApp {
+     /// or else leaves full screen. Esc closes one thing at a time (#5302): the camera, a field, a
+     /// selection and an open menu took theirs before this arm, so full screen stays while any of
+     /// them is open. With Preferences ▸ Esc leaves full screen off, only ⌘L / Ctrl+L leaves it. A
+-    /// Combine file shown large keeps Escape for itself.
+-    fn escape(&mut self, _ctx: &egui::Context) {
++    /// Combine file shown large keeps Escape for itself. Outside full screen, the same Escape
++    /// leaves viewer mode.
++    fn escape(&mut self, ctx: &egui::Context) {
+         if let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
+             && view.escape_closes_find()
          {
-             self.set_full_screen(ctx, false);
+             view.find = None;
+         } else if self.full_screen() && self.full_screen_escape_exits && self.combine_tab.preview.is_none() {
+             self.set_full_screen(false);
++        } else if self.viewer_mode.enabled && !self.full_screen() && self.combine_tab.preview.is_none() {
++            // Full screen hides viewer mode: Esc there is full screen's alone.
++            self.set_viewer_mode(ctx, false);
          }
-+        // Esc leaves viewer mode as it leaves full screen: after anything on the page took it, and
-+        // not under full screen, which hides viewer mode (Esc there is full screen's alone).
-+        if self.viewer_mode.enabled
-+            && !self.full_screen
-+            && self.combine_tab.preview.is_none()
-+            && !page_takes_escape
-+            && self.page_keys.take(ctx, Key::Escape)
-+        {
-+            self.set_viewer_mode(false);
-+        }
-         if let Some(i) = self.active {
-             if page_chords && chords {
-                 self.select_all_keys(i, ctx);
+     }
+ }
 diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
-index 618c3e017..84e83301d 100644
+index bfc33c62e..9538d2c57 100644
 --- a/crates/ui-egui/src/app/prefs.rs
 +++ b/crates/ui-egui/src/app/prefs.rs
-@@ -95,6 +95,8 @@ impl PdfCraftApp {
-             "docking_right": self.right,
-             "recent": self.recent.iter().take(self.recent_limit).collect::<Vec<_>>(),
-             "reopen_last_session": self.reopen_last_session,
-+            "viewer_set": self.viewer_mode.set,
-+            "viewer_set_at_start": self.viewer_mode.at_start,
-             "restore_last_view": self.restore_last_view,
-             "last_views": self.last_views_to_save(),
-             // Kept only while the preference is on.
-@@ -244,6 +246,12 @@ impl PdfCraftApp {
-             self.recent_limit = usize::try_from(limit).map_or(crate::RECENT_FILES_MAX, |n| n.min(crate::RECENT_FILES_MAX));
+@@ -155,6 +155,8 @@ impl PdfCraftApp {
+             combine_view: Some(self.combine_view.as_str().to_string()),
+             combine_zoom: Some(self.combine_zoom),
+             organize_zoom: Some(self.organize_zoom),
++            viewer_set: Some(self.viewer_mode.set.clone()),
++            viewer_set_at_start: Some(self.viewer_mode.at_start),
+         };
+         let print = settings::Print {
+             print_custom_papers: json_text(&d.custom_papers),
+@@ -333,6 +335,12 @@ impl PdfCraftApp {
+         if let Some(on) = s.reopen_last_session {
+             self.reopen_last_session = on;
          }
-         self.recent.truncate(self.recent_limit);
-+        if let Ok(set) = serde_json::from_value::<Vec<String>>(v["viewer_set"].clone()) {
-+            self.viewer_mode.set = set;
++        if let Some(set) = &s.viewer_set {
++            self.viewer_mode.set = set.clone();
 +        }
-+        if let Some(on) = v["viewer_set_at_start"].as_bool() {
++        if let Some(on) = s.viewer_set_at_start {
 +            self.viewer_mode.at_start = on;
 +        }
-         self.restore_layout_prefs(&v);
-         self.restore_behavior_prefs(&v);
-         self.restore_view_prefs(&v);
+         if let Some(on) = s.restore_last_view {
+             self.restore_last_view = on;
+         }
+diff --git a/crates/ui-egui/src/app/settings.rs b/crates/ui-egui/src/app/settings.rs
+index e36656bd7..4a63091b5 100644
+--- a/crates/ui-egui/src/app/settings.rs
++++ b/crates/ui-egui/src/app/settings.rs
+@@ -40,6 +40,10 @@ pub struct Layout {
+     pub combine_view: Option<String>,
+     pub combine_zoom: Option<f64>,
+     pub organize_zoom: Option<f64>,
++    /// "My set" of viewer mode: the files opened together, absolute paths.
++    pub viewer_set: Option<Vec<String>>,
++    /// Open "my set" in viewer mode when PdfCraft starts without files to open.
++    pub viewer_set_at_start: Option<bool>,
+ }
+ 
+ impl Layout {
+@@ -546,6 +550,8 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
+             combine_view: r.string("combine_view"),
+             combine_zoom: r.f64("combine_zoom"),
+             organize_zoom: r.f64("organize_zoom"),
++            viewer_set: r.list("viewer_set"),
++            viewer_set_at_start: r.bool("viewer_set_at_start"),
+         }
+     };
+ 
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 689c84780..c31172272 100644
+index babb1ef5d..7aed12851 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
-@@ -108,10 +108,10 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-                     app.active = None;
-                     app.combine_tab.focused = false;
-                 }
--                // Reserve the three icon buttons, Discord and their gaps outside the scrolling tabs.
-+                // Reserve the four icon buttons, Discord and their gaps outside the scrolling tabs.
-                 let controls_width = ui.fonts_mut(|f| f.layout_no_wrap("Discord".into(), theme::medium(13.0), t.text).size().x)
--                    + 3.0 * button
--                    + 54.0
-+                    + 4.0 * button
-+                    + 58.0
-                     + window_controls::width(&controls.right);
-                 // Open stays in sight after the tabs: its icon, text and padding, and the gaps around it.
-                 let open_width = ui.fonts_mut(|f| f.layout_no_wrap(tl!("Open").into(), theme::medium(13.0), t.text).size().x) + 38.0 + 12.0;
-@@ -326,6 +326,10 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-                     if icons::button(ui, "circle-help", button, false, tl!("Keyboard shortcuts")).clicked() {
-                         app.dialog = Some(Dialog::Shortcuts);
-                     }
-+                    let tip = crate::commands::command_tip(ui.ctx(), tl!("Viewer mode: only tabs and pages ({key})"), "view.viewer_mode");
-+                    if icons::button(ui, "eye", button, false, &tip).clicked() {
-+                        app.execute("view.viewer_mode");
-+                    }
-                     // One click to the community, from anywhere in the app.
-                     if widgets::ghost_button_sized(ui, "messages-square", "Discord", tab_h).on_hover_text(pdfcraft_engine::links::DISCORD).clicked() {
-                         app.execute("help.discord");
-@@ -714,6 +718,144 @@ const MODE_BAR_RIGHT: f32 = 3.0 * 32.0 + 3.0 * 4.0 + 8.0;
- /// Narrowest search field the mode bar shows; below it the field becomes an icon button.
- const MODE_BAR_SEARCH_MIN: f32 = 140.0;
- 
-+/// Draw the viewer mode's strip: home, the document tabs (click, close button, middle click and
-+/// right-click menu as in the full strip, scrolling when they don't fit), Open and the button that
-+/// leaves viewer mode. Nothing else of the window's chrome shows.
-+pub fn viewer_tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-+    let t = Tokens::get(ui.ctx());
-+    let mac = cfg!(target_os = "macos") && app.integrated_titlebar;
-+    let left = if mac { MAC_CONTENT_LEFT as i8 } else { 8 };
-+    let (tab_h, button) = if mac { (MAC_TITLE_BAR - 2.0, 24.0) } else { (TAB_HEIGHT, STRIP_BUTTON) };
-+    egui::Panel::top("viewer_tab_strip")
-+        .exact_size(if mac { MAC_TITLE_BAR } else { TAB_STRIP })
-+        .frame(egui::Frame::NONE.fill(t.titlebar).inner_margin(egui::Margin { left, right: 10, top: 0, bottom: 0 }))
-+        .show(ui, |ui| {
-+            let full = ui.max_rect();
-+            app.panes.main_strip = Some(full);
-+            let drag = ui.interact(full, ui.scope_id().with("titledrag"), Sense::click_and_drag());
-+            if drag.drag_started() {
-+                window_controls::desktop_grab(ui.ctx(), egui::ViewportCommand::StartDrag);
+@@ -29,8 +29,10 @@ pub(crate) fn shell(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+     // Production's dialogs end with their buttons: no close x in the title row.
+     craft::ui::dialog::set_close_button(ui.ctx(), false);
+     let hidden = app.hidden_interface();
+-    let modes_visible = !hidden.mode_bar(app.native_menu.is_some());
+-    let window_ui = !hidden.window_ui;
++    // Viewer mode keeps the title bar with its tabs and the pages: no mode bar, rail or panels.
++    let viewer = app.viewer_bare();
++    let modes_visible = !hidden.mode_bar(app.native_menu.is_some()) && !viewer;
++    let window_ui = !hidden.window_ui && !viewer;
+     let fallback_rail = window_ui && side_panels::rail_anchor(app).is_none();
+     let out = AppShell::new(WindowKey::main())
+         .toast_alignment(egui::Align2::CENTER_BOTTOM)
+@@ -97,8 +99,17 @@ fn title_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+     };
+     // The button names the choice it shows; a click steps to the next one.
+     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
++    let viewer = app.viewer_mode.enabled;
+     let out = TitleBar::new()
+         .trailing(|ui, _| {
++            if viewer {
++                // Viewer mode's own buttons in place of the rest: my set, and the way back.
++                IconButton::command(IconId::new("files"), "view.viewer_set.open").show(ui);
++                IconButton::command(IconId::new("bookmark-plus"), "view.viewer_set.save").show(ui);
++                IconButton::command(IconId::new("eye_off"), "view.viewer_mode").label(tl!("Leave viewer mode (Esc)")).selected(true).show(ui);
++                return;
 +            }
-+            if drag.double_clicked() {
-+                let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
-+            }
-+            let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
-+            let controls = app
-+                .window_controls
-+                .clone()
-+                .filter(|_| app.draws_window_frame() && !fullscreen)
-+                .unwrap_or_else(|| window_controls::Layout { left: Vec::new(), right: Vec::new() });
-+            ui.horizontal_centered(|ui| {
-+                ui.spacing_mut().item_spacing.x = 4.0;
-+                if !controls.left.is_empty() {
-+                    ui.scope(|ui| {
-+                        ui.spacing_mut().item_spacing.x = 0.0;
-+                        window_controls::buttons(ui, &controls.left);
-+                    });
-+                    ui.add_space(window_controls::SIDE_GAP - 4.0);
-+                }
-+                if icons::button(ui, "house", button, app.active.is_none(), tl!("Home")).clicked() {
-+                    app.active = None;
-+                    app.combine_tab.focused = false;
-+                }
-+                // The Open button, the exit button and the window controls stay outside the tabs.
-+                let open_width = ui.fonts_mut(|f| f.layout_no_wrap(tl!("Open").into(), theme::medium(13.0), t.text).size().x) + 38.0 + 12.0;
-+                let tabs_width = (ui.available_width() - 3.0 * button - open_width - 24.0 - window_controls::width(&controls.right)).max(0.0);
-+                let tabs = app.tabs_in(Place::Main);
-+                let natural: Vec<f32> =
-+                    tabs.iter().filter_map(|&i| crate::canvas::tab_label(app, i)).map(|name| tab_natural_width(ui, &t, &name)).collect();
-+                let gap = ui.spacing().item_spacing.x;
-+                let cap = tab_cap(&natural, tabs_width, gap, TAB_MIN_WIDTH);
-+                // Keyed by document, so the tab that comes forward scrolls into sight.
-+                let state = (app.active_ids().map(|(_, id)| id), app.views.len());
-+                let changed = ui.data_mut(|data| {
-+                    let id = ui.scope_id().with("viewer_active_tab");
-+                    let changed = data.get_temp::<(Option<pdfcraft_engine::DocId>, usize)>(id) != Some(state);
-+                    data.insert_temp(id, state);
-+                    changed
-+                });
-+                let mut action = None;
-+                let mut close = None;
-+                ui.scope(|ui| {
-+                    ui.style_mut().always_scroll_the_only_direction = true;
-+                    egui::ScrollArea::horizontal().id_salt("viewer_tabs").max_width(tabs_width).auto_shrink([true, true]).show(ui, |ui| {
-+                        ui.horizontal_centered(|ui| {
-+                            for &i in &tabs {
-+                                let Some(doc) = app.session.get(app.views[i].id) else { continue };
-+                                let Some(name) = crate::canvas::tab_label(app, i) else { continue };
-+                                let dirty = doc.dirty;
-+                                let file = (name != doc.name).then_some(doc.name.as_str());
-+                                let response = tab(
-+                                    ui,
-+                                    TabSpec {
-+                                        id: ui.scope_id().with(("viewer-tab", app.views[i].id)),
-+                                        theme: &t,
-+                                        icon: "file-text",
-+                                        name: &name,
-+                                        file,
-+                                        dirty,
-+                                        active: app.pane_front(Place::Main) == Some(i),
-+                                        index: i,
-+                                        cap,
-+                                        height: tab_h,
-+                                        draggable: false,
-+                                    },
-+                                    &mut close,
-+                                );
-+                                if changed && app.active == Some(i) {
-+                                    response.scroll_to_me(Some(Align::Center));
-+                                }
-+                                response.context_menu(|ui| tab_menu(app, ui, i, &mut action));
-+                                if response.clicked() {
-+                                    app.active = Some(i);
-+                                    app.combine_tab.focused = false;
-+                                }
-+                                // A middle click closes the tab; unsaved changes ask first.
-+                                if response.middle_clicked() {
-+                                    close = Some(i);
-+                                }
-+                            }
-+                        });
-+                    });
-+                });
-+                if let Some(i) = close
-+                    && let Some(view) = app.views.get(i)
-+                {
-+                    action.get_or_insert(Action::Close(view.view_key()));
-+                }
-+                if let Some(action) = action {
-+                    app.tab_action(action);
-+                }
-+                ui.add_space(4.0);
-+                let tip = crate::commands::command_tip(ui.ctx(), tl!("Open a PDF ({key})"), "file.open");
-+                if widgets::ghost_button_sized(ui, "plus", tl!("Open"), tab_h).on_hover_text(tip).clicked() {
-+                    app.open_dialog();
-+                }
-+                if icons::button(ui, "files", button, false, tl!("Open my set")).clicked() {
-+                    app.execute("view.viewer_set.open");
-+                }
-+                if icons::button(ui, "bookmark-plus", button, false, tl!("Save open tabs as my set")).clicked() {
-+                    app.execute("view.viewer_set.save");
-+                }
-+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-+                    if !controls.right.is_empty() {
-+                        let size = egui::vec2(window_controls::width(&controls.right) - window_controls::SIDE_GAP, window_controls::BUTTON);
-+                        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-+                            ui.spacing_mut().item_spacing.x = 0.0;
-+                            window_controls::buttons(ui, &controls.right);
-+                        });
-+                        ui.add_space(window_controls::SIDE_GAP - 4.0);
-+                    }
-+                    let tip = crate::commands::command_tip(ui.ctx(), tl!("Leave viewer mode ({key} or Esc)"), "view.viewer_mode");
-+                    if icons::button(ui, "eye-off", button, true, &tip).clicked() {
-+                        app.execute("view.viewer_mode");
-+                    }
-+                });
-+            });
-+        });
-+}
-+
- pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
-     let t = Tokens::get(ui.ctx());
-     // The document in the active tab may hide the menu or the tools (`crate::viewer_prefs`).
-@@ -1071,7 +1213,7 @@ fn rail_view_menu(ui: &mut egui::Ui, view: &mut DocView) -> Option<&'static str>
-     ui.separator();
-     picked = page_display_menu(ui, view).or(picked);
-     ui.separator();
--    for (id, label) in [("view.read_mode", "Read mode"), ("view.full_screen", "Full screen mode")] {
-+    for (id, label) in [("view.read_mode", "Read mode"), ("view.full_screen", "Full screen mode"), ("view.viewer_mode", "Viewer mode")] {
-         if ui.button(tl!(label)).clicked() {
-             picked = Some(id);
++            IconButton::command(IconId::new("eye"), "view.viewer_mode").show(ui);
+             Button::command("help.discord").label("Discord").icon(IconId::new("messages-square")).tooltip(tl!("Join the ArtCraft Discord")).show(ui);
+             IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
+             let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
+diff --git a/crates/ui-egui/src/chrome/view_rail.rs b/crates/ui-egui/src/chrome/view_rail.rs
+index ad0f464ca..dbfb00c74 100644
+--- a/crates/ui-egui/src/chrome/view_rail.rs
++++ b/crates/ui-egui/src/chrome/view_rail.rs
+@@ -101,6 +101,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut Ui) {
+             "view.fit_visible",
+             "view.read_mode",
+             "view.full_screen",
++            "view.viewer_mode",
+         ] {
+             MenuItem::command(command).show(ui);
          }
 diff --git a/crates/ui-egui/src/commands.rs b/crates/ui-egui/src/commands.rs
-index 80386d974..d8bd027d5 100644
+index e191d4526..632236fe7 100644
 --- a/crates/ui-egui/src/commands.rs
 +++ b/crates/ui-egui/src/commands.rs
-@@ -346,6 +346,10 @@ impl PdfCraftApp {
-                 }
+@@ -568,6 +568,10 @@ impl PdfCraftApp {
+                 self.set_full_screen(on);
              }
-             "view.read_mode" => self.switch_mode(if self.mode == Mode::Read { Mode::AllTools } else { Mode::Read }, false),
-+            "view.viewer_mode" => self.toggle_viewer_mode(),
-+            "view.viewer_set.open" => self.open_viewer_set(),
+             "view.read_mode" => self.switch_mode(ctx, if self.mode == Mode::Read { Mode::AllTools } else { Mode::Read }, false),
++            "view.viewer_mode" => self.toggle_viewer_mode(ctx),
++            "view.viewer_set.open" => self.open_viewer_set(ctx),
 +            "view.viewer_set.save" => self.save_viewer_set(),
 +            "view.viewer_set.at_start" => self.viewer_mode.at_start = !self.viewer_mode.at_start,
-             "view.split" => self.toggle_split(),
+             "view.split" => self.toggle_split(ctx),
              crate::viewer_prefs::TOGGLE => self.toggle_interface(),
              "view.previous_view" | "view.next_view" => {
+diff --git a/crates/ui-egui/src/commands/catalog.rs b/crates/ui-egui/src/commands/catalog.rs
+index c5ed63431..e3ac3abfc 100644
+--- a/crates/ui-egui/src/commands/catalog.rs
++++ b/crates/ui-egui/src/commands/catalog.rs
+@@ -52,8 +52,16 @@ fn kind_of(id: &str) -> CommandKind {
+         "view.layout.single" | "view.layout.two_up" => CommandKind::Radio { group: Some("layout".into()) },
+         "view.theme.system" | "view.theme.light" | "view.theme.dark" => CommandKind::Radio { group: Some("theme".into()) },
+         PANEL => CommandKind::Radio { group: Some("panel".into()) },
+-        "view.continuous" | "view.page_gaps" | "view.layout.cover" | "view.full_screen" | "view.read_mode" | "view.side_panel"
+-        | "view.tools_pane" | "view.split" => CommandKind::Toggle,
++        "view.continuous"
++        | "view.page_gaps"
++        | "view.layout.cover"
++        | "view.full_screen"
++        | "view.read_mode"
++        | "view.side_panel"
++        | "view.tools_pane"
++        | "view.split"
++        | "view.viewer_mode"
++        | "view.viewer_set.at_start" => CommandKind::Toggle,
+         _ => CommandKind::Command,
+     }
+ }
+@@ -237,6 +245,8 @@ fn checked(app: &PdfCraftApp, command: &CommandRef) -> Option<bool> {
+         "view.layout.cover" => view.is_some_and(|v| v.cover),
+         "view.full_screen" => app.full_screen(),
+         "view.read_mode" => app.mode == Mode::Read,
++        "view.viewer_mode" => app.viewer_mode.enabled,
++        "view.viewer_set.at_start" => app.viewer_mode.at_start,
+         "view.side_panel" => app.right().is_some(),
+         "view.tools_pane" => app.left_open(),
+         "view.split" => app.panes.split.is_some(),
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 3ab85e0c4..480dc1b50 100644
+index 8bf58242d..03d243709 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -169,6 +169,7 @@ pub use platform::window_controls;
- use state::CopyPage;
+@@ -139,6 +139,7 @@ use platform::open_worker;
+ pub use platform::ui_scale;
  #[cfg(not(target_arch = "wasm32"))]
  use state::OpenRequest;
 +use state::ViewerMode;
  pub use state::{
-     CommentClip, CustomDraft, Dialog, DuplicateDraft, LeftPanel, LinkOrigin, Mode, NumberDraft, OpenOutcome, PageClip, PagePropsDraft,
-     PasswordPrompt, PendingLink, PendingRemoteLink, PropsTab, QuickTool, RECENT_FILES_DEFAULT, RECENT_FILES_MAX, RecentFile, RightPanel,
-@@ -291,6 +292,8 @@ struct DeferredOpen {
-     after_open: Option<pdfcraft_render::RemoteDestination>,
-     then: Option<&'static str>,
-     display_override: Option<(canvas::PageLayout, bool)>,
-+    /// Comes to the front once open; "Open my set" opens all but its first file behind.
-+    activate: bool,
- }
- 
- /// Puts `(html, plain_text)` on a clipboard; `false` when it couldn't, and plain-text Copy is
-@@ -873,4 +876,6 @@ pub struct PdfCraftApp {
+     CommentClip, LeftPanel, LinkOrigin, Mode, OpenOutcome, PageClip, PagePropsDraft, PasswordPrompt, PendingLink, PendingRemoteLink, QuickTool,
+     RECENT_FILES_DEFAULT, RECENT_FILES_MAX, RecentFile, RightPanel, UnlockPrompt,
+@@ -740,4 +741,6 @@ pub struct PdfCraftApp {
      pub pending_window: Option<viewer_prefs::PendingWindow>,
      /// An absolute GoToR target waiting for approval, before any target-file I/O (#1364).
      pub pending_remote_link: Option<PendingRemoteLink>,
-+    /// Viewer mode toggle: minimal UI for viewing multiple PDFs (tabs only, no chrome/panels).
++    /// Viewer mode: the tabs and the pages only, for reading several PDFs (no mode bar, rail or panels).
 +    pub viewer_mode: ViewerMode,
  }
 diff --git a/crates/ui-egui/src/menus.rs b/crates/ui-egui/src/menus.rs
-index ca3eeca90..ee1416e43 100644
+index 673db11b6..0500e8796 100644
 --- a/crates/ui-egui/src/menus.rs
 +++ b/crates/ui-egui/src/menus.rs
-@@ -174,7 +174,15 @@ const DISPLAY: &[&str] = &[
+@@ -86,6 +86,7 @@ const TITLES: &[&str] = &[
+     "Page navigation",
+     "Page display",
+     "Side panels",
++    "My set",
+     "Display theme",
+     "Tools",
+     "Fill & Sign",
+@@ -163,7 +164,9 @@ const DISPLAY: &[&str] = &[
  const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
  const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
  const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
 -const MODES: &[&str] = &["view.full_screen", "view.read_mode", crate::viewer_prefs::TOGGLE];
-+const MODES: &[&str] = &[
-+    "view.full_screen",
-+    "view.read_mode",
-+    "view.viewer_mode",
-+    "view.viewer_set.open",
-+    "view.viewer_set.save",
-+    "view.viewer_set.at_start",
-+    crate::viewer_prefs::TOGGLE,
-+];
++const MODES: &[&str] = &["view.full_screen", "view.read_mode", "view.viewer_mode", crate::viewer_prefs::TOGGLE];
++/// View ▸ My set: the files read every day, opened together in viewer mode.
++const VIEWER_SET: &[&str] = &["view.viewer_set.open", "view.viewer_set.save", "view.viewer_set.at_start"];
  const PAGES: &[&str] = &[
      "page.organize",
      SEP,
-@@ -523,6 +531,8 @@ impl PdfCraftApp {
-             "view.layout.cover" => Some(view.is_some_and(|v| v.cover)),
-             "view.full_screen" => Some(self.full_screen),
-             "view.read_mode" => Some(self.mode == crate::Mode::Read),
-+            "view.viewer_mode" => Some(self.viewer_mode.enabled),
-+            "view.viewer_set.at_start" => Some(self.viewer_mode.at_start),
-             "view.side_panel" => Some(self.right.is_some()),
-             "view.tools_pane" => Some(self.left_open),
-             "view.split" => Some(self.panes.split.is_some()),
-diff --git a/crates/ui-egui/src/platform/open_worker/tests.rs b/crates/ui-egui/src/platform/open_worker/tests.rs
-index 7f8d73fa8..f3aef459f 100644
---- a/crates/ui-egui/src/platform/open_worker/tests.rs
-+++ b/crates/ui-egui/src/platform/open_worker/tests.rs
-@@ -919,7 +919,7 @@ fn a_repeated_waiting_open_keeps_the_tool_it_brings() {
-     let file = tool_open_file("deferred-tool", "pdf", &fixture(1));
-     let path = file.0.to_string_lossy().into_owned();
-     let mut app = PdfCraftApp::new();
--    app.deferred_opens.push_back(crate::DeferredOpen { path: path.clone(), after_open: None, then: None, display_override: None });
-+    app.deferred_opens.push_back(crate::DeferredOpen { path: path.clone(), after_open: None, then: None, display_override: None, activate: true });
-     assert_eq!(app.open_path_then(&path, Some("export.text")), crate::OpenOutcome::Pending);
-     assert_eq!(app.deferred_opens.len(), 1);
-     assert_eq!(app.deferred_opens.front().and_then(|d| d.then), Some("export.text"));
+@@ -363,6 +366,7 @@ impl PdfCraftApp {
+         view.extend(list(PANE_COMMANDS, &mut used));
+         view.push(Node::Separator);
+         view.extend(list(MODES, &mut used));
++        view.push(Node::submenu(tl!("My set"), list(VIEWER_SET, &mut used)));
+         view.push(Node::submenu(tl!("Display theme"), list(THEMES, &mut used)));
+         view.push(Node::Separator);
+         view.push(Node::submenu(tl!("Tools"), self.tools_menu(&used, mac)));
+diff --git a/crates/ui-egui/src/panels/side_panels.rs b/crates/ui-egui/src/panels/side_panels.rs
+index c3d93485e..06e634243 100644
+--- a/crates/ui-egui/src/panels/side_panels.rs
++++ b/crates/ui-egui/src/panels/side_panels.rs
+@@ -546,7 +546,7 @@ fn document_view(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
+         }
+     } else if app.ocr_verify.open {
+         crate::ocr_verify::show(app, ui);
+-    } else if app.mode == Mode::AllTools && app.all_tools_full && !app.hidden_interface().window_ui {
++    } else if app.mode == Mode::AllTools && app.all_tools_full && !app.hidden_interface().window_ui && !app.viewer_bare() {
+         crate::all_tools_ui::show(app, ui);
+     } else {
+         crate::panes::page_area(app, ui);
+@@ -556,7 +556,12 @@ fn document_view(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
+ /// A visible panel in the navigation rail anchors the fixed view controls. If all panels have
+ /// moved away or are hidden, the shell keeps the controls available on its own rail.
+ pub(crate) fn rail_anchor(app: &PdfCraftApp) -> Option<PanelId> {
+-    if app.active.is_none() || app.full_screen_document() || app.hidden_interface().window_ui || (app.mode == Mode::AllTools && app.all_tools_full) {
++    if app.active.is_none()
++        || app.full_screen_document()
++        || app.hidden_interface().window_ui
++        || app.viewer_bare()
++        || (app.mode == Mode::AllTools && app.all_tools_full)
++    {
+         return None;
+     }
+     let open = open_side(&app.dock);
+@@ -582,7 +587,8 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
+     let expanded = app.mode == Mode::AllTools && app.all_tools_full;
+     // Full screen shows the document alone, and a document can hide the toolbars, the menu and the panels around it
+     // in its tab (ISO 32000-2 Table 147); the tab strip stays, and F8 brings the rest back (`viewer_prefs`).
+-    let bare = app.full_screen_document() || app.hidden_interface().window_ui;
++    // Viewer mode shows the pages alone under the tabs, too.
++    let bare = app.full_screen_document() || app.hidden_interface().window_ui || app.viewer_bare();
+     let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
+     let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
+     let anchor = rail_anchor(app);
 diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
-index fa9a79c7e..e3c9f67d9 100644
+index 8341f1f9e..e9b68f856 100644
 --- a/crates/ui-egui/src/state.rs
 +++ b/crates/ui-egui/src/state.rs
-@@ -497,3 +497,13 @@ pub enum OpenOutcome {
-     /// The file could not be read or opened; the user was told.
-     Failed,
+@@ -340,3 +340,13 @@ pub enum OpenOutcome {
+     /// reply carries too.
+     Failed(String),
  }
 +
 +/// Viewer mode toggle state for the clean multi-PDF viewer.
@@ -524,10 +415,10 @@ index fa9a79c7e..e3c9f67d9 100644
 +    pub at_start: bool,
 +}
 diff --git a/crates/ui-egui/tests/it/main.rs b/crates/ui-egui/tests/it/main.rs
-index a5716e649..1c509a8ec 100644
+index 98f658ac7..c24d0bd46 100644
 --- a/crates/ui-egui/tests/it/main.rs
 +++ b/crates/ui-egui/tests/it/main.rs
-@@ -102,5 +102,6 @@ mod ui;
+@@ -101,5 +101,6 @@ mod ui;
  mod updates;
  mod view;
  mod viewer;
@@ -536,15 +427,16 @@ index a5716e649..1c509a8ec 100644
  mod xfa;
 diff --git a/crates/ui-egui/tests/it/viewer_mode.rs b/crates/ui-egui/tests/it/viewer_mode.rs
 new file mode 100644
-index 000000000..bb64e8469
+index 000000000..d33835dc6
 --- /dev/null
 +++ b/crates/ui-egui/tests/it/viewer_mode.rs
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,332 @@
 +//! Viewer mode (`view.viewer_mode`): a tabs-and-pages window for reading several PDFs. A button in
-+//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the strip's button and ⌘E turn it
-+//! off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
-+//! through them.
++//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the title bar's button and ⌘E turn
++//! it off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
++//! through them. "My set" opens a saved list of files together in viewer mode.
 +
++use crate::support::wait_until;
 +use egui::accesskit::Role;
 +use egui::{Key, Modifiers};
 +use egui_kittest::Harness;
@@ -559,29 +451,48 @@ index 000000000..bb64e8469
 +trailer << /Root 1 0 R >>
 +%%EOF";
 +
-+fn harness(names: &[&'static str]) -> Harness<'static, PdfCraftApp> {
-+    let names = names.to_vec();
-+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
-+        let mut app = PdfCraftApp::new();
-+        app.set_option("language", "en").unwrap();
-+        for name in names {
-+            app.open_bytes(name, None, PDF.to_vec()).expect("opens");
-+        }
++/// A Windows or Linux Ctrl press is both `ctrl` and `command`.
++const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
++
++fn harness_with(setup: impl FnOnce(&mut PdfCraftApp) + 'static) -> Harness<'static, PdfCraftApp> {
++    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
++        crate::support::install_runtime(&cc.egui_ctx);
++        let mut app = crate::control::new_app();
++        app.set_option(&egui::Context::default(), "language", "en").unwrap();
++        setup(&mut app);
 +        app
 +    });
++    // Fonts install on frame 1 and apply on frame 2.
 +    h.run_steps(4);
 +    h
++}
++
++/// The documents `names` open, the last one in front.
++fn harness(names: &'static [&'static str]) -> Harness<'static, PdfCraftApp> {
++    harness_with(move |app| {
++        for name in names {
++            app.open_bytes(&egui::Context::default(), name, None, PDF.to_vec()).expect("opens");
++        }
++    })
++}
++
++fn run(h: &mut Harness<'static, PdfCraftApp>, id: &str) -> bool {
++    let ctx = h.ctx.clone();
++    let ran = h.state_mut().execute(&ctx, id);
++    h.run_steps(3);
++    ran
 +}
 +
 +fn tab_names(h: &Harness<'static, PdfCraftApp>) -> Vec<String> {
 +    let mut tabs: Vec<_> =
 +        h.query_all_by_role(Role::Tab).map(|t| (t.rect().left(), t.accesskit_node().label().unwrap_or_default().to_string())).collect();
++    tabs.retain(|(_, name)| name.ends_with(".pdf"));
 +    tabs.sort_by(|a, b| a.0.total_cmp(&b.0));
 +    tabs.into_iter().map(|(_, name)| name).collect()
 +}
 +
 +fn click_at(h: &mut Harness<'static, PdfCraftApp>, at: egui::Pos2) {
-+    h.hover_at(at);
++    h.event(egui::Event::PointerMoved(at));
 +    h.run_steps(1);
 +    for pressed in [true, false] {
 +        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
@@ -590,49 +501,96 @@ index 000000000..bb64e8469
 +    h.run_steps(2);
 +}
 +
++/// `names`, written as PDFs in a fresh folder; the folder goes when the guard drops.
++struct Files {
++    dir: std::path::PathBuf,
++    paths: Vec<String>,
++}
++
++impl Files {
++    fn new(tag: &str, names: impl IntoIterator<Item = String>) -> Self {
++        let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-{tag}-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let paths = names
++            .into_iter()
++            .map(|n| {
++                let p = dir.join(n);
++                std::fs::write(&p, PDF).unwrap();
++                p.to_string_lossy().into_owned()
++            })
++            .collect();
++        Self { dir, paths }
++    }
++}
++
++impl Drop for Files {
++    fn drop(&mut self) {
++        let _ = std::fs::remove_dir_all(&self.dir);
++    }
++}
++
++fn open_paths(app: &PdfCraftApp) -> Vec<String> {
++    app.views.iter().filter_map(|v| app.session.get(v.id).and_then(|d| d.path.clone())).collect()
++}
++
++fn front_path(app: &PdfCraftApp) -> Option<String> {
++    app.active.and_then(|i| app.session.get(app.views[i].id)).and_then(|d| d.path.clone())
++}
++
 +#[test]
 +fn the_title_bar_button_the_shortcut_and_escape_switch_viewer_mode() {
 +    let mut h = harness(&["a.pdf", "b.pdf"]);
 +    assert!(!h.state().viewer_mode.enabled);
 +    // The title bar's button.
-+    h.get_by_label_contains("Viewer mode").click();
++    h.get_by_label("Viewer mode").click();
 +    h.run_steps(3);
 +    assert!(h.state().viewer_mode.enabled, "the title bar's button turns it on");
 +    assert_eq!(tab_names(&h), ["a.pdf", "b.pdf"], "the tabs stay");
 +    // Ctrl+E leaves it and enters it again.
-+    h.key_press_modifiers(Modifiers::COMMAND, Key::E);
++    h.key_press_modifiers(CTRL, Key::E);
 +    h.run_steps(3);
 +    assert!(!h.state().viewer_mode.enabled, "Ctrl+E leaves it");
-+    h.key_press_modifiers(Modifiers::COMMAND, Key::E);
++    h.key_press_modifiers(CTRL, Key::E);
 +    h.run_steps(3);
 +    assert!(h.state().viewer_mode.enabled, "and enters it");
 +    // Esc leaves it.
 +    h.key_press(Key::Escape);
 +    h.run_steps(3);
 +    assert!(!h.state().viewer_mode.enabled, "Esc leaves it");
-+    // The strip's own button leaves it too.
-+    h.state_mut().execute("view.viewer_mode");
-+    h.run_steps(3);
++    // The title bar's own button leaves it too.
++    run(&mut h, "view.viewer_mode");
 +    h.get_by_label_contains("Leave viewer mode").click();
 +    h.run_steps(3);
-+    assert!(!h.state().viewer_mode.enabled, "the strip's button leaves it");
++    assert!(!h.state().viewer_mode.enabled, "the title bar's button leaves it");
++}
++
++#[test]
++fn viewer_mode_hides_the_mode_bar_and_the_tools() {
++    let mut h = harness(&["a.pdf"]);
++    assert!(h.query_by_label("Open my set in viewer mode").is_none(), "my set's buttons show in viewer mode only");
++    run(&mut h, "view.viewer_mode");
++    assert!(h.query_by_label("Open my set in viewer mode").is_some());
++    assert!(h.query_by_label("Save open tabs as my set").is_some());
++    assert!(h.query_by_label("Viewer mode").is_none(), "the entry button gives way to the way back");
++    assert!(h.query_by_label("Keyboard shortcuts").is_none(), "the title bar's other buttons are gone");
++    run(&mut h, "view.viewer_mode");
++    assert!(h.query_by_label("Keyboard shortcuts").is_some(), "and come back on leaving");
 +}
 +
 +#[test]
 +fn viewer_mode_tabs_close_and_step_with_the_keyboard() {
 +    let mut h = harness(&["a.pdf", "b.pdf", "c.pdf"]);
-+    h.state_mut().execute("view.viewer_mode");
-+    h.run_steps(3);
++    run(&mut h, "view.viewer_mode");
 +    assert_eq!(h.state().active, Some(2));
 +    // Ctrl+Tab and Ctrl+Shift+Tab wrap around the tabs.
-+    h.key_press_modifiers(Modifiers::CTRL, Key::Tab);
++    h.key_press_modifiers(CTRL, Key::Tab);
 +    h.run_steps(3);
 +    assert_eq!(h.state().active, Some(0), "Ctrl+Tab wraps to the first tab");
-+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
++    h.key_press_modifiers(CTRL | Modifiers::SHIFT, Key::Tab);
 +    h.run_steps(3);
 +    assert_eq!(h.state().active, Some(2), "Ctrl+Shift+Tab steps back");
 +    // Ctrl+W closes the tab in front.
-+    h.key_press_modifiers(Modifiers::COMMAND, Key::W);
++    h.key_press_modifiers(CTRL, Key::W);
 +    h.run_steps(3);
 +    assert_eq!(tab_names(&h), ["a.pdf", "b.pdf"]);
 +    assert!(h.state().viewer_mode.enabled, "closing a tab stays in viewer mode");
@@ -641,18 +599,20 @@ index 000000000..bb64e8469
 +#[test]
 +fn viewer_mode_tabs_close_with_their_button_and_their_menu() {
 +    let mut h = harness(&["a.pdf", "b.pdf", "c.pdf"]);
-+    h.state_mut().execute("view.viewer_mode");
-+    h.run_steps(3);
++    run(&mut h, "view.viewer_mode");
 +    // The × sits 16 pt in from the tab's right edge.
 +    let b = h.get_by_role_and_label(Role::Tab, "b.pdf").rect();
-+    click_at(&mut h, egui::pos2(b.right() - 16.0, b.center().y));
++    click_at(&mut h, b.right_center() - egui::vec2(16.0, 0.0));
 +    assert_eq!(tab_names(&h), ["a.pdf", "c.pdf"], "the × closes its own tab");
 +    assert!(h.state().viewer_mode.enabled);
-+    h.get_by_role_and_label(Role::Tab, "a.pdf").click_secondary();
++    h.get_by_role_and_label(Role::Tab, "a.pdf").click_button(egui::PointerButton::Middle);
++    h.run_steps(3);
++    assert_eq!(tab_names(&h), ["c.pdf"], "a middle click closes it");
++    h.get_by_role_and_label(Role::Tab, "c.pdf").click_secondary();
 +    h.run_steps(2);
 +    h.get_by_label("Close Tab").click();
 +    h.run_steps(3);
-+    assert_eq!(tab_names(&h), ["c.pdf"], "the tab's menu closes it");
++    assert!(tab_names(&h).is_empty(), "the tab's menu closes it");
 +}
 +
 +#[test]
@@ -662,16 +622,11 @@ index 000000000..bb64e8469
 +        .replace("/Kids [3 0 R] /Count 1", "/Kids [3 0 R 4 0 R 5 0 R] /Count 3")
 +        .replace("trailer", "4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >> endobj\n5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >> endobj\ntrailer")
 +        .into_bytes();
-+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
-+        let mut app = PdfCraftApp::new();
-+        app.set_option("language", "en").unwrap();
-+        app.open_bytes("three.pdf", None, three).expect("opens");
-+        app
++    let mut h = harness_with(move |app| {
++        app.open_bytes(&egui::Context::default(), "three.pdf", None, three).expect("opens");
 +    });
-+    h.run_steps(4);
-+    h.state_mut().execute("view.viewer_mode");
-+    h.run_steps(3);
-+    let page = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].current;
++    run(&mut h, "view.viewer_mode");
++    let page = |h: &Harness<'static, PdfCraftApp>| h.state().views[0].current();
 +    assert_eq!(page(&h), 0);
 +    h.key_press(Key::End);
 +    h.run_steps(3);
@@ -683,111 +638,103 @@ index 000000000..bb64e8469
 +
 +#[test]
 +fn my_set_is_saved_in_settings_and_opens_together_in_viewer_mode() {
-+    let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-set-{}", std::process::id()));
-+    std::fs::create_dir_all(&dir).unwrap();
-+    let files: Vec<String> = ["a.pdf", "b.pdf"]
-+        .iter()
-+        .map(|n| {
-+            let p = dir.join(n);
-+            std::fs::write(&p, PDF).unwrap();
-+            p.to_string_lossy().into_owned()
-+        })
-+        .collect();
-+    let mut app = PdfCraftApp::new();
-+    app.execute("view.viewer_set.open");
-+    assert!(!app.viewer_mode.enabled, "no set yet: nothing happens");
-+    for f in &files {
-+        app.open_path(f);
++    let files = Files::new("set", ["a.pdf".into(), "b.pdf".into()]);
++    let mut h = harness(&[]);
++    run(&mut h, "view.viewer_set.open");
++    assert!(!h.state().viewer_mode.enabled, "no set yet: nothing happens");
++    for f in &files.paths {
++        h.state_mut().open_path(f);
 +    }
-+    app.execute("view.viewer_set.save");
-+    assert_eq!(app.viewer_mode.set, files);
-+    let settings = app.persist();
++    wait_until(&mut h, "both files open", |app| app.views.len() == 2);
++    run(&mut h, "view.viewer_set.save");
++    assert_eq!(h.state().viewer_mode.set, files.paths);
++    let settings = h.state().settings_snapshot();
 +
-+    let mut later = PdfCraftApp::new();
-+    later.restore(&settings);
-+    later.open_path(&files[1]);
-+    later.execute("view.viewer_set.open");
-+    let open: Vec<String> = later.views.iter().filter_map(|v| later.session.get(v.id).and_then(|d| d.path.clone())).collect();
++    let b = files.paths[1].clone();
++    let mut later = harness_with(move |app| {
++        app.apply_settings(&settings);
++        app.open_path(&b);
++    });
++    wait_until(&mut later, "b.pdf opens", |app| app.views.len() == 1);
++    run(&mut later, "view.viewer_set.open");
++    wait_until(&mut later, "the set opens", |app| app.views.len() == 2);
++    later.run_steps(3);
++    let open = open_paths(later.state());
 +    assert_eq!(open.len(), 2, "b.pdf, already open, is not opened twice");
-+    assert!(open.contains(&files[0]) && open.contains(&files[1]));
-+    assert!(later.viewer_mode.enabled, "the set opens in viewer mode");
-+    let _ = std::fs::remove_dir_all(&dir);
++    assert!(open.contains(&files.paths[0]) && open.contains(&files.paths[1]));
++    assert!(later.state().viewer_mode.enabled, "the set opens in viewer mode");
++}
++
++#[test]
++fn my_set_comes_over_from_the_old_settings_file() {
++    // PdfCraft 0.22 kept settings in app.ron as JSON; the set and its switch come over with them.
++    let json = r#"{"viewer_set": ["/x/a.pdf", "/x/b.pdf"], "viewer_set_at_start": true}"#;
++    let mut app = crate::control::new_app();
++    app.apply_settings(&pdfcraft_ui_egui::settings::import_json(json).0);
++    assert_eq!(app.viewer_mode.set, ["/x/a.pdf", "/x/b.pdf"]);
++    assert!(app.viewer_mode.at_start);
 +}
 +
 +#[test]
 +fn my_set_opens_at_startup_when_switched_on_and_no_file_was_named() {
-+    let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-set-start-{}", std::process::id()));
-+    std::fs::create_dir_all(&dir).unwrap();
-+    let a = dir.join("a.pdf");
-+    std::fs::write(&a, PDF).unwrap();
-+    let a = a.to_string_lossy().into_owned();
-+    let mut app = PdfCraftApp::new();
-+    app.viewer_mode.set = vec![a.clone()];
-+    app.open_viewer_set_at_start(&[]);
-+    assert!(app.views.is_empty(), "off by default");
-+    app.execute("view.viewer_set.at_start");
-+    let settings = app.persist();
++    let files = Files::new("start", ["a.pdf".into()]);
++    let mut h = harness(&[]);
++    h.state_mut().viewer_mode.set = files.paths.clone();
++    let ctx = h.ctx.clone();
++    h.state_mut().open_viewer_set_at_start(&ctx, &[]);
++    h.run_steps(3);
++    assert!(h.state().views.is_empty() && !h.state().viewer_mode.enabled, "off by default");
++    run(&mut h, "view.viewer_set.at_start");
++    let settings = h.state().settings_snapshot();
 +
-+    let mut later = PdfCraftApp::new();
-+    later.restore(&settings);
-+    assert!(later.viewer_mode.at_start, "the switch is kept in settings");
-+    later.open_viewer_set_at_start(&["/x/named.pdf".into()]);
-+    assert!(later.views.is_empty(), "a file named at launch opens alone");
-+    later.open_viewer_set_at_start(&[]);
-+    assert_eq!(later.views.len(), 1);
-+    assert!(later.viewer_mode.enabled, "and in viewer mode");
-+    let _ = std::fs::remove_dir_all(&dir);
++    let mut later = harness_with(move |app| app.apply_settings(&settings));
++    assert!(later.state().viewer_mode.at_start, "the switch is kept in settings");
++    let ctx = later.ctx.clone();
++    later.state_mut().open_viewer_set_at_start(&ctx, &["/x/named.pdf".into()]);
++    later.run_steps(3);
++    assert!(later.state().views.is_empty() && !later.state().viewer_mode.enabled, "a file named at launch opens alone");
++    later.state_mut().open_viewer_set_at_start(&ctx, &[]);
++    wait_until(&mut later, "the set opens", |app| app.views.len() == 1);
++    assert!(later.state().viewer_mode.enabled, "and in viewer mode");
 +}
 +
 +#[test]
 +fn entering_viewer_mode_puts_the_hidden_tool_down() {
-+    let mut app = PdfCraftApp::new();
-+    app.open_bytes("a.pdf", None, PDF.to_vec()).expect("opens");
-+    app.quick_tool = pdfcraft_ui_egui::QuickTool::Hand;
-+    app.execute("view.viewer_mode");
-+    assert!(app.viewer_mode.enabled);
-+    assert_eq!(app.quick_tool, pdfcraft_ui_egui::QuickTool::Select, "the tools are hidden, so none acts on a click");
++    let mut h = harness(&["a.pdf"]);
++    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::Hand;
++    run(&mut h, "view.viewer_mode");
++    assert!(h.state().viewer_mode.enabled);
++    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select, "the tools are hidden, so none acts on a click");
 +}
 +
 +#[test]
 +fn saving_my_set_with_only_unsaved_tabs_keeps_the_set() {
-+    let mut app = PdfCraftApp::new();
-+    app.viewer_mode.set = vec!["/kept/a.pdf".into()];
-+    app.open_bytes("new.pdf", None, PDF.to_vec()).expect("opens");
-+    app.execute("view.viewer_set.save");
-+    assert_eq!(app.viewer_mode.set, ["/kept/a.pdf"], "a tab with no file does not wipe the set");
++    let mut h = harness(&["new.pdf"]);
++    h.state_mut().viewer_mode.set = vec!["/kept/a.pdf".into()];
++    run(&mut h, "view.viewer_set.save");
++    assert_eq!(h.state().viewer_mode.set, ["/kept/a.pdf"], "a tab with no file does not wipe the set");
 +}
 +
 +#[test]
 +fn my_set_brings_its_first_file_to_the_front_when_all_are_open() {
-+    let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-set-front-{}", std::process::id()));
-+    std::fs::create_dir_all(&dir).unwrap();
-+    let files: Vec<String> = ["a.pdf", "b.pdf"]
-+        .iter()
-+        .map(|n| {
-+            let p = dir.join(n);
-+            std::fs::write(&p, PDF).unwrap();
-+            p.to_string_lossy().into_owned()
-+        })
-+        .collect();
-+    let mut app = PdfCraftApp::new();
-+    for f in &files {
-+        app.open_path(f);
++    let files = Files::new("front", ["a.pdf".into(), "b.pdf".into()]);
++    let mut h = harness(&[]);
++    for f in &files.paths {
++        h.state_mut().open_path(f);
 +    }
-+    app.viewer_mode.set = files.clone();
-+    app.active = None;
-+    app.execute("view.viewer_set.open");
-+    let front = app.active.and_then(|i| app.session.get(app.views[i].id)).and_then(|d| d.path.clone());
-+    assert_eq!(front.as_deref(), Some(files[0].as_str()), "the set's first file, not its last");
-+    let _ = std::fs::remove_dir_all(&dir);
++    wait_until(&mut h, "both files open", |app| app.views.len() == 2);
++    h.state_mut().viewer_mode.set = files.paths.clone();
++    h.state_mut().active = None;
++    run(&mut h, "view.viewer_set.open");
++    assert_eq!(front_path(h.state()).as_deref(), Some(files.paths[0].as_str()), "the set's first file, not its last");
 +}
 +
 +#[test]
 +fn escape_under_full_screen_leaves_viewer_mode_alone() {
 +    let mut h = harness(&["a.pdf"]);
-+    h.state_mut().execute("view.viewer_mode");
++    run(&mut h, "view.viewer_mode");
 +    h.state_mut().full_screen_escape_exits = false;
-+    h.state_mut().apply_full_screen(true);
++    h.state_mut().set_full_screen(true);
 +    h.run_steps(3);
 +    h.key_press(Key::Escape);
 +    h.run_steps(3);
@@ -796,46 +743,23 @@ index 000000000..bb64e8469
 +
 +#[test]
 +fn my_set_keeps_its_first_file_in_front_while_the_rest_open_in_the_background() {
-+    let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-set-bg-{}", std::process::id()));
-+    std::fs::create_dir_all(&dir).unwrap();
-+    // More files than the open worker's queue (16) holds, so the last ones wait their turn.
-+    let files: Vec<String> = (0..20)
-+        .map(|n| {
-+            let p = dir.join(format!("{n:02}.pdf"));
-+            std::fs::write(&p, PDF).unwrap();
-+            p.to_string_lossy().into_owned()
-+        })
-+        .collect();
++    let files = Files::new("bg", (0..20).map(|n| format!("{n:02}.pdf")));
 +    let mut h = harness(&[]);
-+    h.state_mut().viewer_mode.set = files.clone();
-+    h.state_mut().execute("view.viewer_set.open");
-+    for _ in 0..200 {
-+        h.run_steps(1);
-+        if h.state().views.len() == 20 {
-+            break;
-+        }
-+        std::thread::sleep(std::time::Duration::from_millis(5));
-+    }
++    h.state_mut().viewer_mode.set = files.paths.clone();
++    run(&mut h, "view.viewer_set.open");
++    wait_until(&mut h, "the whole set opens", |app| app.views.len() == 20);
 +    h.run_steps(3);
-+    let app = h.state();
-+    assert_eq!(app.views.len(), 20, "the whole set opened");
-+    let front = app.active.and_then(|i| app.session.get(app.views[i].id)).and_then(|d| d.path.clone());
-+    assert_eq!(front.as_deref(), Some(files[0].as_str()), "the set's first file, whichever opened last");
-+    let _ = std::fs::remove_dir_all(&dir);
++    assert_eq!(front_path(h.state()).as_deref(), Some(files.paths[0].as_str()), "the set's first file, whichever opened last");
 +}
 +
 +#[test]
 +fn my_set_saves_from_the_home_tab() {
-+    let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-set-home-{}", std::process::id()));
-+    std::fs::create_dir_all(&dir).unwrap();
-+    let a = dir.join("a.pdf");
-+    std::fs::write(&a, PDF).unwrap();
-+    let a = a.to_string_lossy().into_owned();
-+    let mut app = PdfCraftApp::new();
-+    app.open_path(&a);
++    let files = Files::new("home", ["a.pdf".into()]);
++    let mut h = harness(&[]);
++    h.state_mut().open_path(&files.paths[0]);
++    wait_until(&mut h, "the file opens", |app| app.views.len() == 1);
 +    // Home in front: no active document, but a tab is open.
-+    app.active = None;
-+    assert!(app.execute("view.viewer_set.save"), "not refused for want of a document");
-+    assert_eq!(app.viewer_mode.set, [a]);
-+    let _ = std::fs::remove_dir_all(&dir);
++    h.state_mut().active = None;
++    assert!(run(&mut h, "view.viewer_set.save"), "not refused for want of a document");
++    assert_eq!(h.state().viewer_mode.set, files.paths);
 +}

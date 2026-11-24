@@ -7,7 +7,7 @@ body:
     attributes:
       label: PdfCraft version and commit
       description: The version PdfCraft shows (Help ▸ About), and the commit you applied the patch to
-      placeholder: PdfCraft 0.22.0, ac140f8
+      placeholder: PdfCraft main, 6e91067
     validations:
       required: true
   - type: input
