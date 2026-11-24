@@ -59,7 +59,11 @@ jobs:
   upstream-main:
     name: Applies to PdfCraft main (warning only)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/check-patch.sh main
+      # Not applying is reported as a warning annotation, not as a red job (#24).
+      - name: scripts/check-patch.sh main
+        run: |
+          if ! scripts/check-patch.sh main; then
+            echo "::warning title=Patch needs a rebase::The patch no longer applies to PdfCraft main. The pinned release still works; rebase the patch before moving to the next PdfCraft release."
+          fi
