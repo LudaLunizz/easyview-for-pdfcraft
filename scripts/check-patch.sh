@@ -8,7 +8,7 @@
 set -euo pipefail
 
 # The PdfCraft commit the patch is made against; keep in step with the README.
-PINNED=bad6ac7fa2ced2f522c557b793bd4ee169a6a485
+PINNED=ac140f809d554981a5276d748e6193fcf4d4bdfa
 
 patch="$(cd "$(dirname "$0")/.." && pwd)/patches/0001-viewer-mode.patch"
 if [ -n "${2:-}" ]; then

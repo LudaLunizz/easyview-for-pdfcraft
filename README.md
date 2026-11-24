@@ -18,12 +18,12 @@ PdfCraft has no plugin system, so this ships as a source patch.
 
 ## Apply
 
-Made against PdfCraft `storytold/pdfcraft` at commit `bad6ac7` (workspace version 0.21.1, 18 Nov 2026).
+Made against PdfCraft `storytold/pdfcraft` at tag `v0.22.0` (commit `ac140f8`, workspace version 0.22.0).
 
 ```bash
 git clone https://github.com/storytold/pdfcraft
 cd pdfcraft
-git checkout bad6ac7
+git checkout v0.22.0
 git apply /path/to/patches/0001-viewer-mode.patch
 cargo check -p pdfcraft-ui-egui
 ```

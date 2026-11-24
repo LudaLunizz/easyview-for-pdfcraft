@@ -1,5 +1,5 @@
 diff --git a/apps/pdfcraft/src/main.rs b/apps/pdfcraft/src/main.rs
-index a2a4e4410..89e186937 100644
+index 784cd68f4..49c511a52 100644
 --- a/apps/pdfcraft/src/main.rs
 +++ b/apps/pdfcraft/src/main.rs
 @@ -543,6 +543,7 @@ fn app_creator<'a>(
@@ -29,10 +29,10 @@ index eae8a53e4..694cd48eb 100644
      // a tab's right-click menu also splits right or down with any tab.
      c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index aa6f2224e..507c6d66d 100644
+index d74ed942f..d26abbcca 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -330,6 +330,7 @@ impl PdfCraftApp {
+@@ -332,6 +332,7 @@ impl PdfCraftApp {
              pending_full_screen: None,
              pending_window: None,
              pending_remote_link: None,
@@ -40,7 +40,7 @@ index aa6f2224e..507c6d66d 100644
              protect_draft: Default::default(),
              text_style_draft: Default::default(),
              boxes_draft: Default::default(),
-@@ -432,7 +433,95 @@ impl PdfCraftApp {
+@@ -434,7 +435,95 @@ impl PdfCraftApp {
  
      /// Read mode and full screen hide the hotbar (the quick tools), and its tools window with it.
      pub(crate) fn hotbar_hidden(&self) -> bool {
@@ -137,7 +137,7 @@ index aa6f2224e..507c6d66d 100644
      }
  
      /// The pages are covered, and no page key reaches them, a menu click's included: by a dialog or
-@@ -873,6 +962,26 @@ impl PdfCraftApp {
+@@ -876,6 +965,26 @@ impl PdfCraftApp {
          if self.draws_window_frame() {
              window_controls::resize_edges(&ctx);
          }
@@ -237,7 +237,7 @@ index 618c3e017..84e83301d 100644
          self.restore_behavior_prefs(&v);
          self.restore_view_prefs(&v);
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 4c632d39e..c942c7b9f 100644
+index 689c84780..c31172272 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
 @@ -108,10 +108,10 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
@@ -254,7 +254,7 @@ index 4c632d39e..c942c7b9f 100644
                      + window_controls::width(&controls.right);
                  // Open stays in sight after the tabs: its icon, text and padding, and the gaps around it.
                  let open_width = ui.fonts_mut(|f| f.layout_no_wrap(tl!("Open").into(), theme::medium(13.0), t.text).size().x) + 38.0 + 12.0;
-@@ -322,6 +322,10 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+@@ -326,6 +326,10 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                      if icons::button(ui, "circle-help", button, false, tl!("Keyboard shortcuts")).clicked() {
                          app.dialog = Some(Dialog::Shortcuts);
                      }
@@ -265,7 +265,7 @@ index 4c632d39e..c942c7b9f 100644
                      // One click to the community, from anywhere in the app.
                      if widgets::ghost_button_sized(ui, "messages-square", "Discord", tab_h).on_hover_text(pdfcraft_engine::links::DISCORD).clicked() {
                          app.execute("help.discord");
-@@ -706,6 +710,144 @@ const MODE_BAR_RIGHT: f32 = 3.0 * 32.0 + 3.0 * 4.0 + 8.0;
+@@ -714,6 +718,144 @@ const MODE_BAR_RIGHT: f32 = 3.0 * 32.0 + 3.0 * 4.0 + 8.0;
  /// Narrowest search field the mode bar shows; below it the field becomes an icon button.
  const MODE_BAR_SEARCH_MIN: f32 = 140.0;
  
@@ -410,7 +410,7 @@ index 4c632d39e..c942c7b9f 100644
  pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
      let t = Tokens::get(ui.ctx());
      // The document in the active tab may hide the menu or the tools (`crate::viewer_prefs`).
-@@ -1063,7 +1205,7 @@ fn rail_view_menu(ui: &mut egui::Ui, view: &mut DocView) -> Option<&'static str>
+@@ -1071,7 +1213,7 @@ fn rail_view_menu(ui: &mut egui::Ui, view: &mut DocView) -> Option<&'static str>
      ui.separator();
      picked = page_display_menu(ui, view).or(picked);
      ui.separator();
@@ -420,7 +420,7 @@ index 4c632d39e..c942c7b9f 100644
              picked = Some(id);
          }
 diff --git a/crates/ui-egui/src/commands.rs b/crates/ui-egui/src/commands.rs
-index e67fe3680..b2eacd12c 100644
+index 80386d974..d8bd027d5 100644
 --- a/crates/ui-egui/src/commands.rs
 +++ b/crates/ui-egui/src/commands.rs
 @@ -346,6 +346,10 @@ impl PdfCraftApp {
@@ -435,10 +435,10 @@ index e67fe3680..b2eacd12c 100644
              crate::viewer_prefs::TOGGLE => self.toggle_interface(),
              "view.previous_view" | "view.next_view" => {
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 6a6062093..e3af1e98e 100644
+index 3ab85e0c4..480dc1b50 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -168,6 +168,7 @@ pub use platform::window_controls;
+@@ -169,6 +169,7 @@ pub use platform::window_controls;
  use state::CopyPage;
  #[cfg(not(target_arch = "wasm32"))]
  use state::OpenRequest;
@@ -446,7 +446,7 @@ index 6a6062093..e3af1e98e 100644
  pub use state::{
      CommentClip, CustomDraft, Dialog, DuplicateDraft, LeftPanel, LinkOrigin, Mode, NumberDraft, OpenOutcome, PageClip, PagePropsDraft,
      PasswordPrompt, PendingLink, PendingRemoteLink, PropsTab, QuickTool, RECENT_FILES_DEFAULT, RECENT_FILES_MAX, RecentFile, RightPanel,
-@@ -290,6 +291,8 @@ struct DeferredOpen {
+@@ -291,6 +292,8 @@ struct DeferredOpen {
      after_open: Option<pdfcraft_render::RemoteDestination>,
      then: Option<&'static str>,
      display_override: Option<(canvas::PageLayout, bool)>,
@@ -455,7 +455,7 @@ index 6a6062093..e3af1e98e 100644
  }
  
  /// Puts `(html, plain_text)` on a clipboard; `false` when it couldn't, and plain-text Copy is
-@@ -867,4 +870,6 @@ pub struct PdfCraftApp {
+@@ -873,4 +876,6 @@ pub struct PdfCraftApp {
      pub pending_window: Option<viewer_prefs::PendingWindow>,
      /// An absolute GoToR target waiting for approval, before any target-file I/O (#1364).
      pub pending_remote_link: Option<PendingRemoteLink>,
@@ -506,10 +506,10 @@ index 7f8d73fa8..f3aef459f 100644
      assert_eq!(app.deferred_opens.len(), 1);
      assert_eq!(app.deferred_opens.front().and_then(|d| d.then), Some("export.text"));
 diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
-index 8d524ad85..c8512c999 100644
+index fa9a79c7e..e3c9f67d9 100644
 --- a/crates/ui-egui/src/state.rs
 +++ b/crates/ui-egui/src/state.rs
-@@ -495,3 +495,13 @@ pub enum OpenOutcome {
+@@ -497,3 +497,13 @@ pub enum OpenOutcome {
      /// The file could not be read or opened; the user was told.
      Failed,
  }
