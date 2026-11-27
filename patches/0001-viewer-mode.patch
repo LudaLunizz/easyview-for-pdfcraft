@@ -29,7 +29,7 @@ index f65a21925..44c86ecf3 100644
      // a tab's right-click menu also splits right or down with any tab.
      c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index 553cf1f8b..7b2aff4bf 100644
+index 553cf1f8b..e3d2479c5 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
 @@ -511,6 +511,7 @@ impl PdfCraftApp {
@@ -40,7 +40,7 @@ index 553cf1f8b..7b2aff4bf 100644
          }
      }
  
-@@ -585,9 +586,97 @@ impl PdfCraftApp {
+@@ -585,9 +586,151 @@ impl PdfCraftApp {
          }
      }
  
@@ -57,7 +57,8 @@ index 553cf1f8b..7b2aff4bf 100644
 +    }
 +
 +    /// Viewer mode hides the quick tools, so entering it puts the current tool down, as Read mode
-+    /// does: a hidden Highlight or Edit text tool would otherwise still act on a click.
++    /// does: a hidden Highlight or Edit text tool would otherwise still act on a click. The page
++    /// grid closes too: viewer mode shows the pages, and the grid's edits need the tools.
 +    pub fn set_viewer_mode(&mut self, ctx: &egui::Context, on: bool) {
 +        if on && !self.viewer_mode.enabled {
 +            if matches!(self.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText) {
@@ -65,8 +66,36 @@ index 553cf1f8b..7b2aff4bf 100644
 +            } else {
 +                self.quick_tool = crate::QuickTool::Select;
 +            }
++            for view in &mut self.views {
++                view.organize = false;
++            }
 +        }
 +        self.viewer_mode.enabled = on;
++    }
++
++    /// What a command can change that viewer mode hides: the quick tool, the workspace, the tool
++    /// panel and the page grid. See [`Self::leave_viewer_mode_for_tools`].
++    pub(crate) fn viewer_tools_state(&self) -> (crate::QuickTool, crate::Mode, crate::LeftPanel, bool, bool) {
++        let grid = self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.organize);
++        (self.quick_tool, self.mode, self.left, self.left_open(), grid)
++    }
++
++    /// A command run in viewer mode that picked a tool, a workspace, a tool panel or the page grid
++    /// (from the palette, a shortcut or the control channel) needs the interface viewer mode
++    /// hides: viewer mode is left, so the tool is not active unseen. Select, Hand and Marquee zoom
++    /// only move around the pages, and Read mode hides the tools itself, so those stay.
++    pub(crate) fn leave_viewer_mode_for_tools(&mut self, before: (crate::QuickTool, crate::Mode, crate::LeftPanel, bool, bool)) {
++        use crate::QuickTool::{Hand, MarqueeZoom, Select};
++        if !self.viewer_mode.enabled {
++            return;
++        }
++        let (tool, mode, left, left_open, grid) = self.viewer_tools_state();
++        let tool_picked = tool != before.0 && !matches!(tool, Select | Hand | MarqueeZoom);
++        let mode_picked = mode != before.1 && mode != crate::Mode::Read;
++        let panel_picked = left_open && (left != before.2 || !before.3);
++        if tool_picked || mode_picked || panel_picked || grid && !before.4 {
++            self.viewer_mode.enabled = false;
++        }
 +    }
 +
 +    /// Viewer mode shows the window bare: the title bar with its tabs and the pages, no mode bar,
@@ -75,17 +104,41 @@ index 553cf1f8b..7b2aff4bf 100644
 +        self.viewer_mode.enabled && !self.full_screen()
 +    }
 +
-+    /// Keep the files open now (those saved to disk) as "my set" for `open_viewer_set`.
++    /// The files open now that are saved to disk, in tab order, each once: what "my set" keeps.
++    /// No cap: the last session's list stops at 64 files, a set does not.
++    pub(crate) fn viewer_set_candidates(&self) -> Vec<String> {
++        #[cfg(not(target_arch = "wasm32"))]
++        {
++            self.first_views()
++                .filter_map(|v| self.session.get(v.id).and_then(|d| d.path.as_deref()))
++                .map(craft::platform::session::absolute)
++                .collect()
++        }
++        // The web build opens no files from paths: nothing to keep.
++        #[cfg(target_arch = "wasm32")]
++        Vec::new()
++    }
++
++    /// Keep the files open now (those saved to disk) as "my set" for `open_viewer_set`, and write
++    /// the settings at once: the set is a deliberate choice, and the regular save comes only
++    /// every 30 seconds or on quitting.
 +    pub fn save_viewer_set(&mut self) {
-+        let set: Vec<String> = self.open_session().documents.into_iter().map(|d| d.path).collect();
++        let set = self.viewer_set_candidates();
 +        // Only unsaved documents open: keep the set there is rather than wipe it.
 +        if set.is_empty() {
-+            self.notify("None of the open tabs is saved to disk: your set was kept");
++            self.notify_tr("None of the open tabs is saved to disk: your set was kept");
 +            return;
 +        }
++        let n = set.len() as u64;
 +        self.viewer_mode.set = set;
-+        let n = self.viewer_mode.set.len();
-+        self.notify(format!("{n} {} saved as your set", if n == 1 { "file" } else { "files" }));
++        self.save_settings();
++        self.notify(crate::i18n::trn(crate::i18n::current(), n, "{n} file saved as your set", "{n} files saved as your set"));
++    }
++
++    /// Switch "open my set at startup" on or off, and write the settings at once.
++    pub fn toggle_viewer_set_at_start(&mut self) {
++        self.viewer_mode.at_start = !self.viewer_mode.at_start;
++        self.save_settings();
 +    }
 +
 +    /// At startup: open "my set" in viewer mode when that is switched on and no file was named
@@ -97,20 +150,25 @@ index 553cf1f8b..7b2aff4bf 100644
 +    }
 +
 +    /// Open every file of "my set" (a tab already showing one is reused) and switch to viewer mode.
++    /// Viewer mode comes first, so files opening in it keep the pages in front (no default
++    /// workspace's tool comes on); a set whose files are all gone leaves the window as it was.
 +    pub fn open_viewer_set(&mut self, ctx: &egui::Context) {
 +        if self.viewer_mode.set.is_empty() {
-+            self.notify("No set saved yet: open your files, then Save open tabs as my set");
++            self.notify_tr("No set saved yet: open your files, then Save open tabs as my set");
 +            return;
 +        }
-+        let mut missing = 0;
-+        let mut front = None;
-+        for path in self.viewer_mode.set.clone() {
-+            if std::path::Path::new(&path).is_file() {
-+                self.open_recent(&path);
-+                front = front.or(Some(path));
-+            } else {
-+                missing += 1;
-+            }
++        let (found, missing): (Vec<String>, Vec<String>) = self.viewer_mode.set.iter().cloned().partition(|p| std::path::Path::new(p).is_file());
++        if !missing.is_empty() {
++            let n = missing.len() as u64;
++            self.notify(crate::i18n::trn(crate::i18n::current(), n, "{n} file of your set was not found", "{n} files of your set were not found"));
++        }
++        if found.is_empty() {
++            return;
++        }
++        self.set_viewer_mode(ctx, true);
++        let front = found.first().cloned();
++        for path in &found {
++            self.open_recent(path);
 +        }
 +        // The set's first file comes to the front, whether its tab is new or was open already; the
 +        // others still opening in the background must not take the front as each one lands. The web
@@ -133,13 +191,46 @@ index 553cf1f8b..7b2aff4bf 100644
 +            self.active = Some(i);
 +            self.combine_tab.focused = false;
 +        }
-+        self.set_viewer_mode(ctx, true);
-+        if missing > 0 {
-+            self.notify(format!("{missing} file(s) of your set were not found"));
-+        }
      }
  
      /// The pages are covered, and no page key reaches them, a menu click's included: by a dialog or
+diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
+index 03f8b8c20..680ad670c 100644
+--- a/crates/ui-egui/src/app/commands.rs
++++ b/crates/ui-egui/src/app/commands.rs
+@@ -49,6 +49,8 @@ impl PdfCraftApp {
+     /// Enter a tool from the catalogue, Home, palette or control channel. Organize is a
+     /// workspace, so opening its panel also opens the page grid (without toggling it off).
+     pub(crate) fn select_tool(&mut self, ctx: &egui::Context, id: &'static str) {
++        // A tool picked (Home's cards included) needs the interface viewer mode hides.
++        self.viewer_mode.enabled = false;
+         // The tool's panel shows, not the expanded All tools view over it.
+         self.all_tools_full = false;
+         // Edit a PDF turns on Edit text & images at once, as the Edit tab does (`enter_mode`), so
+diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
+index e9bc46e95..92818bd06 100644
+--- a/crates/ui-egui/src/app/files.rs
++++ b/crates/ui-egui/src/app/files.rs
+@@ -439,7 +439,9 @@ impl PdfCraftApp {
+             // document yet (files opened together) keeps the front.
+             self.portfolio_initial = portfolio_initial.map(|key| (id, key));
+         }
++        // Viewer mode shows the pages, not the page grid.
+         if activate
++            && !self.viewer_mode.enabled
+             && self.left_open()
+             && self.left == LeftPanel::Tool("organize")
+             && let Some(view) = self.views.last_mut()
+@@ -453,7 +455,8 @@ impl PdfCraftApp {
+         if activate && let Some(mode) = self.mode_override {
+             // Explicit mode options do not reset independent --tool / --left choices.
+             self.mode = mode;
+-        } else if activate && self.mode != self.default_mode {
++        } else if activate && self.mode != self.default_mode && !self.viewer_mode.enabled {
++            // Viewer mode keeps the pages in front: the default workspace (Edit's tool) waits.
+             // Switch workspace like the mode bar, but a left panel the user (or `--left closed`)
+             // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
+             let left_open = self.left_open();
 diff --git a/crates/ui-egui/src/app/keys.rs b/crates/ui-egui/src/app/keys.rs
 index e8fc96fc1..029610222 100644
 --- a/crates/ui-egui/src/app/keys.rs
@@ -263,17 +354,54 @@ index ad0f464ca..dbfb00c74 100644
              MenuItem::command(command).show(ui);
          }
 diff --git a/crates/ui-egui/src/commands.rs b/crates/ui-egui/src/commands.rs
-index e191d4526..632236fe7 100644
+index e191d4526..877494485 100644
 --- a/crates/ui-egui/src/commands.rs
 +++ b/crates/ui-egui/src/commands.rs
-@@ -568,6 +568,10 @@ impl PdfCraftApp {
+@@ -284,6 +284,10 @@ impl PdfCraftApp {
+                 "comment.paste" => self.comment_clipboard.is_some(),
+                 "view.previous_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.back.is_empty()),
+                 "view.next_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.forward.is_empty()),
++                // My set: Open is gray with no set saved (and always in the web build, which opens
++                // no files from paths), Save with no tab open (unsaved tabs only: it says why).
++                "view.viewer_set.open" => !cfg!(target_arch = "wasm32") && !self.viewer_mode.set.is_empty(),
++                "view.viewer_set.save" => !self.views.is_empty(),
+                 _ => true,
+             }
+     }
+@@ -294,6 +298,7 @@ impl PdfCraftApp {
+     /// Last-resort guard (app-agents.md rule 13): a command that panics is reported and the app, with its
+     /// open documents, keeps running. Edits are applied to a copy, so the document is unchanged.
+     pub fn execute(&mut self, ctx: &egui::Context, id: &str) -> bool {
++        let viewer_before = self.viewer_tools_state();
+         let done = match pdfcraft_engine::guard(|| self.execute_unguarded(ctx, id)) {
+             Ok(done) => done,
+             Err(m) => {
+@@ -305,11 +310,17 @@ impl PdfCraftApp {
+             }
+         };
+         crate::dialogs::discard_inactive_password_drafts(self);
++        self.leave_viewer_mode_for_tools(viewer_before);
+         done
+     }
+ 
+     /// Why the command can't run right now, for the user.
+     fn disabled_reason(&self, spec: &CommandSpec) -> String {
++        match spec.id {
++            "view.viewer_set.open" => return tl!("No set saved yet: open your files, then Save open tabs as my set").to_string(),
++            "view.viewer_set.save" => return tl!("Open the files of your set first").to_string(),
++            _ => {}
++        }
+         match spec.needs {
+             commands::Needs::Undo => tl!("Nothing to undo").to_string(),
+             commands::Needs::Redo => tl!("Nothing to redo").to_string(),
+@@ -568,6 +579,10 @@ impl PdfCraftApp {
                  self.set_full_screen(on);
              }
              "view.read_mode" => self.switch_mode(ctx, if self.mode == Mode::Read { Mode::AllTools } else { Mode::Read }, false),
 +            "view.viewer_mode" => self.toggle_viewer_mode(ctx),
 +            "view.viewer_set.open" => self.open_viewer_set(ctx),
 +            "view.viewer_set.save" => self.save_viewer_set(),
-+            "view.viewer_set.at_start" => self.viewer_mode.at_start = !self.viewer_mode.at_start,
++            "view.viewer_set.at_start" => self.toggle_viewer_set_at_start(),
              "view.split" => self.toggle_split(ctx),
              crate::viewer_prefs::TOGGLE => self.toggle_interface(),
              "view.previous_view" | "view.next_view" => {
@@ -414,6 +542,21 @@ index 8341f1f9e..e9b68f856 100644
 +    /// Open "my set" when PdfCraft starts without files to open.
 +    pub at_start: bool,
 +}
+diff --git a/crates/ui-egui/tests/it/commands.rs b/crates/ui-egui/tests/it/commands.rs
+index ad274ea63..ad994f6e8 100644
+--- a/crates/ui-egui/tests/it/commands.rs
++++ b/crates/ui-egui/tests/it/commands.rs
+@@ -235,6 +235,10 @@ fn every_registered_command_is_implemented() {
+                 assert!(app.views[0].view_history(false));
+             }
+         }
++        // Viewer mode's Open my set needs a saved set (its files need not exist).
++        if spec.id == "view.viewer_set.open" {
++            app.viewer_mode.set = vec!["/x/a.pdf".into()];
++        }
+         assert!(app.execute(&egui::Context::default(), spec.id), "{} is registered but not implemented (or wrongly disabled)", spec.id);
+     }
+ }
 diff --git a/crates/ui-egui/tests/it/main.rs b/crates/ui-egui/tests/it/main.rs
 index 98f658ac7..c24d0bd46 100644
 --- a/crates/ui-egui/tests/it/main.rs
@@ -427,10 +570,10 @@ index 98f658ac7..c24d0bd46 100644
  mod xfa;
 diff --git a/crates/ui-egui/tests/it/viewer_mode.rs b/crates/ui-egui/tests/it/viewer_mode.rs
 new file mode 100644
-index 000000000..d33835dc6
+index 000000000..7d3dc055b
 --- /dev/null
 +++ b/crates/ui-egui/tests/it/viewer_mode.rs
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,397 @@
 +//! Viewer mode (`view.viewer_mode`): a tabs-and-pages window for reading several PDFs. A button in
 +//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the title bar's button and ⌘E turn
 +//! it off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
@@ -762,4 +905,69 @@ index 000000000..d33835dc6
 +    h.state_mut().active = None;
 +    assert!(run(&mut h, "view.viewer_set.save"), "not refused for want of a document");
 +    assert_eq!(h.state().viewer_mode.set, files.paths);
++}
++
++#[test]
++fn picking_a_tool_in_viewer_mode_brings_the_interface_back() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "view.viewer_mode");
++    run(&mut h, "view.hand_tool");
++    assert!(h.state().viewer_mode.enabled, "Hand only moves the pages: viewer mode stays");
++    run(&mut h, "page.crop");
++    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Crop);
++    assert!(!h.state().viewer_mode.enabled, "a tool picked from the palette or a shortcut is not left active unseen");
++}
++
++#[test]
++fn viewer_mode_shows_the_pages_not_the_page_grid() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "page.organize");
++    assert!(h.state().views[0].organize);
++    run(&mut h, "view.viewer_mode");
++    assert!(h.state().viewer_mode.enabled);
++    assert!(!h.state().views[0].organize, "entering viewer mode closes the page grid");
++    run(&mut h, "page.organize");
++    assert!(!h.state().viewer_mode.enabled, "opening the grid again leaves viewer mode");
++}
++
++#[test]
++fn my_set_keeps_more_than_sixty_four_files() {
++    let files = Files::new("many", (0..70).map(|n| format!("{n:02}.pdf")));
++    let mut h = harness(&[]);
++    for f in &files.paths {
++        h.state_mut().open_path(f);
++    }
++    wait_until(&mut h, "all files open", |app| app.views.len() == 70);
++    run(&mut h, "view.viewer_set.save");
++    assert_eq!(h.state().viewer_mode.set.len(), 70, "the last session's cap of 64 does not apply to a set");
++}
++
++#[test]
++fn my_set_buttons_are_gray_when_they_have_nothing_to_do() {
++    let mut h = harness(&[]);
++    assert!(!run(&mut h, "view.viewer_set.open"), "no set saved: nothing to open");
++    assert!(!run(&mut h, "view.viewer_set.save"), "no tab open: nothing to keep");
++    h.state_mut().viewer_mode.set = vec!["/x/a.pdf".into()];
++    assert!(run(&mut h, "view.viewer_set.open"), "a saved set can be opened");
++}
++
++#[test]
++fn a_set_whose_files_are_all_gone_leaves_the_window_as_it_was() {
++    let mut h = harness(&["a.pdf"]);
++    h.state_mut().viewer_mode.set = vec!["/gone/a.pdf".into(), "/gone/b.pdf".into()];
++    run(&mut h, "view.viewer_set.open");
++    assert!(!h.state().viewer_mode.enabled, "no file to show: viewer mode stays off");
++}
++
++#[test]
++fn my_set_opens_on_the_pages_whatever_the_default_workspace() {
++    let files = Files::new("mode", ["a.pdf".into(), "b.pdf".into()]);
++    let mut h = harness(&[]);
++    h.state_mut().default_mode = pdfcraft_ui_egui::Mode::Edit;
++    h.state_mut().viewer_mode.set = files.paths.clone();
++    run(&mut h, "view.viewer_set.open");
++    wait_until(&mut h, "the set opens", |app| app.views.len() == 2);
++    h.run_steps(3);
++    assert!(h.state().viewer_mode.enabled, "viewer mode stays on");
++    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select, "Edit's text tool does not come on unseen");
 +}
