@@ -29,7 +29,7 @@ index f65a21925..44c86ecf3 100644
      // a tab's right-click menu also splits right or down with any tab.
      c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index 553cf1f8b..e3d2479c5 100644
+index 553cf1f8b..3278be3df 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
 @@ -511,6 +511,7 @@ impl PdfCraftApp {
@@ -165,7 +165,7 @@ index 553cf1f8b..e3d2479c5 100644
 +        if found.is_empty() {
 +            return;
 +        }
-+        self.set_viewer_mode(ctx, true);
++        self.set_viewer_mode(ctx, /* on = */ true);
 +        let front = found.first().cloned();
 +        for path in &found {
 +            self.open_recent(path);
@@ -232,7 +232,7 @@ index e9bc46e95..92818bd06 100644
              // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
              let left_open = self.left_open();
 diff --git a/crates/ui-egui/src/app/keys.rs b/crates/ui-egui/src/app/keys.rs
-index e8fc96fc1..029610222 100644
+index e8fc96fc1..1d000e343 100644
 --- a/crates/ui-egui/src/app/keys.rs
 +++ b/crates/ui-egui/src/app/keys.rs
 @@ -23,14 +23,18 @@ impl PdfCraftApp {
@@ -252,7 +252,7 @@ index e8fc96fc1..029610222 100644
              self.set_full_screen(false);
 +        } else if self.viewer_mode.enabled && !self.full_screen() && self.combine_tab.preview.is_none() {
 +            // Full screen hides viewer mode: Esc there is full screen's alone.
-+            self.set_viewer_mode(ctx, false);
++            self.set_viewer_mode(ctx, /* on = */ false);
          }
      }
  }
@@ -570,10 +570,10 @@ index 98f658ac7..c24d0bd46 100644
  mod xfa;
 diff --git a/crates/ui-egui/tests/it/viewer_mode.rs b/crates/ui-egui/tests/it/viewer_mode.rs
 new file mode 100644
-index 000000000..7d3dc055b
+index 000000000..9335ad63e
 --- /dev/null
 +++ b/crates/ui-egui/tests/it/viewer_mode.rs
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,400 @@
 +//! Viewer mode (`view.viewer_mode`): a tabs-and-pages window for reading several PDFs. A button in
 +//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the title bar's button and ⌘E turn
 +//! it off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
@@ -652,6 +652,7 @@ index 000000000..7d3dc055b
 +
 +impl Files {
 +    fn new(tag: &str, names: impl IntoIterator<Item = String>) -> Self {
++        // lint-allow(fixed-temp-path): the tag is unique per test and removed on drop
 +        let dir = std::env::temp_dir().join(format!("pdfcraft-viewer-{tag}-{}", std::process::id()));
 +        std::fs::create_dir_all(&dir).unwrap();
 +        let paths = names
@@ -668,7 +669,9 @@ index 000000000..7d3dc055b
 +
 +impl Drop for Files {
 +    fn drop(&mut self) {
-+        let _ = std::fs::remove_dir_all(&self.dir);
++        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
++            eprintln!("NOTE: could not remove {}: {e}", self.dir.display());
++        }
 +    }
 +}
 +
