@@ -14,17 +14,18 @@ PdfCraft has no plugin system, so this ships as a source patch.
 - **Pages:** Page Up/Down, Home/End, arrows and the wheel work as usual.
 - **My set (the PDFs you read every day):** open them, then press the bookmark button in the title bar (in viewer mode) (or View ▸ My set ▸ Save open tabs as my set). From then on the files button next to it (or View ▸ My set ▸ Open my set in viewer mode) opens them all together in viewer mode. Files already open are not opened twice; moved or deleted files are reported. The set is kept in PdfCraft's own settings, as absolute paths; files never saved to disk are left out. A set saved with the PdfCraft 0.22.0 build comes over when PdfCraft moves its old settings file to the new one.
 - **My set at startup:** View ▸ My set ▸ Open my set at startup (a checkbox, off by default) opens the set in viewer mode whenever PdfCraft starts without a file. A PDF you double-click still opens alone.
+- The patch follows PdfCraft's own contributor rules (`AGENTS.md`): user-facing text goes through `tl!`, no lint `allow`s, `parity/acrobat-features.toml` has entries `view.viewer-mode` and `view.viewer-set` citing the tests, so it can be taken into PdfCraft as one PR.
 - These are registered commands (`view.viewer_mode`, `view.viewer_set.open`, `view.viewer_set.save`, `view.viewer_set.at_start`), so they are in the palette and the shortcuts list too.
 - Twenty UI tests in `crates/ui-egui/tests/it/viewer_mode.rs` pass on PdfCraft main. The 0.22.0 version was tried by hand in a real window by the maintainer; the port to main is tested in the UI harness only so far.
 
 ## Apply
 
-Made against PdfCraft `storytold/pdfcraft` main at commit `6e91067` (24 Nov 2026, after v0.22.0). For PdfCraft 0.22.0 itself, take `0001-viewer-mode.patch` from the [v0.2.4 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.2.4) and check out `v0.22.0` instead.
+Made against PdfCraft `storytold/pdfcraft` main at commit `5a110ea` (9 Dec 2026, PdfCraft 0.23.1). For PdfCraft main at `6e91067` (24 Nov 2026), take the patch from the [v0.3.2 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.3.2); for PdfCraft 0.22.0 itself, take `0001-viewer-mode.patch` from the [v0.2.4 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.2.4) and check out `v0.22.0` instead.
 
 ```bash
 git clone https://github.com/storytold/pdfcraft
 cd pdfcraft
-git checkout 6e910675c68dd5092e889065cfe8d0274c1b2742
+git checkout 5a110ea678d657344766eb77a088afb69966627b
 git apply /path/to/patches/0001-viewer-mode.patch
 cargo build --release -p pdfcraft
 ./target/release/pdfcraft
@@ -32,7 +33,7 @@ cargo build --release -p pdfcraft
 
 The build takes a while the first time (about 15 minutes on a fast PC). The program is `target/release/pdfcraft` (`pdfcraft.exe` on Windows); it uses the same settings as an installed PdfCraft, so your own preferences and "my set" carry over. To only check that the patch compiles, `cargo check -p pdfcraft-ui-egui` is enough.
 
-The twenty viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 28 Nov 2026), and CI runs them on every change. On a newer PdfCraft the patch may need changes; the places it touches most are the window shell (`crates/ui-egui/src/chrome.rs`), the dock (`crates/ui-egui/src/panels/side_panels.rs`) and the settings (`crates/ui-egui/src/app/settings.rs`).
+The twenty viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 10 Dec 2026), and CI runs them on every change. On a newer PdfCraft the patch may need changes; the places it touches most are the window shell (`crates/ui-egui/src/chrome.rs`), the dock (`crates/ui-egui/src/panels/side_panels.rs`) and the settings (`crates/ui-egui/src/app/settings.rs`).
 
 ## License
 
