@@ -8,8 +8,8 @@
 #           must not exist yet.
 set -euo pipefail
 
-# The PdfCraft commit the patch is made against (PdfCraft main, 24 Nov 2026); keep in step with the README.
-PINNED=6e910675c68dd5092e889065cfe8d0274c1b2742
+# The PdfCraft commit the patch is made against (PdfCraft main, 9 Dec 2026); keep in step with the README.
+PINNED=5a110ea678d657344766eb77a088afb69966627b
 
 # Check the argument before touching any folder.
 case "${1:-pinned}" in
