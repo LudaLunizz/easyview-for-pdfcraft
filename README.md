@@ -33,6 +33,8 @@ cargo build --release -p pdfcraft
 
 The build takes a while the first time (about 15 minutes on a fast PC). The program is `target/release/pdfcraft` (`pdfcraft.exe` on Windows); it uses the same settings as an installed PdfCraft, so your own preferences and "my set" carry over. To only check that the patch compiles, `cargo check -p pdfcraft-ui-egui` is enough.
 
+> **Turn off PdfCraft's update check, or it removes EasyView.** PdfCraft checks for updates when it starts. Your EasyView build reports an older version than the newest PdfCraft release, so PdfCraft downloads the stock release and installs it over your build: after the next start the eye button and the viewer strip are gone. Before you run your build, turn off **Edit ▸ Preferences ▸ General ▸ Check for updates when PdfCraft starts** (in the settings file: `update_check_at_start = false` under `[layout]`), and don't press Update in Help ▸ Check for updates. To move to a newer PdfCraft, build EasyView again on top of it.
+
 The twenty viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 10 Dec 2026), and CI runs them on every change. On a newer PdfCraft the patch may need changes; the places it touches most are the window shell (`crates/ui-egui/src/chrome.rs`), the dock (`crates/ui-egui/src/panels/side_panels.rs`) and the settings (`crates/ui-egui/src/app/settings.rs`).
 
 ## License
