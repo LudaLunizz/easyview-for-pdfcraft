@@ -6,9 +6,9 @@ A "viewer mode" for [PdfCraft](https://github.com/storytold/pdfcraft): a strippe
 
 PdfCraft has no plugin system, so this ships as a source patch.
 
-## Status: v0.4.1 (latest release, for PdfCraft main `5a110ea`, 0.23.1)
+## Status: v0.4.2 (latest release, for PdfCraft main `5a110ea`, 0.23.1)
 
-v0.4.1 (14 Dec 2026): README only, same patch as v0.4.0: turn off PdfCraft's update check, or it installs the stock release over your EasyView build (#36). Viewer mode is tested in the headless UI harness and by hand in a real window; "my set" and "open my set at startup" in the UI harness only so far. For PdfCraft 0.22.0, use the [v0.2.4 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.2.4) patch. [Older releases](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases)
+v0.4.2 (19 Dec 2026): README only (copyright line), same patch as v0.4.0. Turn off PdfCraft's update check, or it installs the stock release over your EasyView build (#36). Viewer mode is tested in the headless UI harness and by hand in a real window; "my set" and "open my set at startup" in the UI harness only so far. For PdfCraft 0.22.0, use the [v0.2.4 release](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases/tag/v0.2.4) patch. [Older releases](https://github.com/LudaLunizz/easyview-for-pdfcraft/releases)
 
 - **Tools:** picking a tool or workspace (from the palette, a shortcut or Home) brings the full interface back, so no tool works unseen; Select, Hand and Marquee zoom stay in viewer mode. The page grid closes on entering.
 - **Turn on:** the eye button in the title bar, View ▸ Viewer mode, or Ctrl+E (⌘E on macOS). **Turn off:** the crossed-out eye in the title bar, Ctrl+E or Esc. Viewer mode keeps the title bar with its tabs and the pages; the mode bar, the side rail, the panels and the quick toolbar go away.
