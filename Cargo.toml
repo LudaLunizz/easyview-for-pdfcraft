@@ -1,0 +1,11 @@
+[package]
+name = "easyview-check-patch"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Checks that the EasyView patch applies to PdfCraft (what CI runs)"
+
+[[bin]]
+name = "check-patch"
+path = "scripts/check-patch.rs"
