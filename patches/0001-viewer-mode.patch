@@ -341,6 +341,70 @@ index e3a1452f4..207472f0c 100644
              // One click to the community, from anywhere in the app (hidden in embedded mode, #2490).
              if !embedded {
                  Button::command("help.discord")
+diff --git a/crates/ui-egui/src/chrome/doc_tabs.rs b/crates/ui-egui/src/chrome/doc_tabs.rs
+index 271a33eda..42c0e3839 100644
+--- a/crates/ui-egui/src/chrome/doc_tabs.rs
++++ b/crates/ui-egui/src/chrome/doc_tabs.rs
+@@ -59,9 +59,12 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
+     let item_count = entries.len();
+     let entries_ref = &entries;
+     let wheel_viewport = ui.scope_id().with(("document tab wheel viewport", place));
++    let viewer = app.viewer_mode.enabled;
+     let make_strip = || {
+-        let mut strip = TabStrip::new(strip_label.clone())
+-            .wheel_browse(wheel_viewport)
++        let strip = TabStrip::new(strip_label.clone());
++        // Viewer mode: the wheel over the tabs brings the next or previous document to the front.
++        let strip = if viewer { strip.wheel_selects() } else { strip.wheel_browse(wheel_viewport) };
++        let mut strip = strip
+             .takes_drop(DropKind::new(DropPlace::Between, |_: &ListDrag<StripTab>, _| true))
+             .can_close(move |key: &StripTab| entries_ref.iter().any(|entry| &entry.key == key && entry.closable))
+             .reorder(ReorderRule::new())
+@@ -101,7 +104,7 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
+     let Ok(output) = shown else { return };
+     let group_rects = paint_group_overlays(app, ui, &output.tab_rects);
+     let response = output.response.response.clone();
+-    handle_strip_output(app, ui, place, &entries, output);
++    handle_strip_output(app, ui, place, &entries, selected.as_ref(), output);
+     show_group_editor(app, ui, place, &seen_groups, &group_rects);
+     show_tab_context_menu(app, ui, place, &response);
+ }
+@@ -329,12 +332,33 @@ fn select_strip_tab(app: &mut PdfCraftApp, tab: StripTab) {
+     }
+ }
+ 
+-fn handle_strip_output(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place, entries: &[StripEntry], output: TabStripOutput<StripTab>) {
++/// The tab past `pill` the way the wheel turned from `shown`: the wheel steps over a group's pill instead of
++/// folding the group.
++fn past_pill(entries: &[StripEntry], pill: &StripTab, shown: Option<&StripTab>) -> Option<StripTab> {
++    let at = entries.iter().position(|e| &e.key == pill)?;
++    let from = entries.iter().position(|e| Some(&e.key) == shown)?;
++    let tab = |e: &&StripEntry| !matches!(e.key, StripTab::Group(_));
++    if at > from { entries[at + 1..].iter().find(tab) } else { entries[..at].iter().rev().find(tab) }.map(|e| e.key.clone())
++}
++
++fn handle_strip_output(
++    app: &mut PdfCraftApp,
++    ui: &egui::Ui,
++    place: Place,
++    entries: &[StripEntry],
++    selected: Option<&StripTab>,
++    output: TabStripOutput<StripTab>,
++) {
++    // A selection made in a pass the wheel turned in is the wheel's (viewer mode's `wheel_selects`), not a click.
++    let wheeled = app.viewer_mode.enabled && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })));
+     for event in output.response.events {
+         match event {
+             CollectionEvent::Selection(SelectionChange::Set(keys)) => {
+                 for key in keys {
+-                    select_strip_tab(app, key);
++                    let key = if wheeled && matches!(key, StripTab::Group(_)) { past_pill(entries, &key, selected) } else { Some(key) };
++                    if let Some(key) = key {
++                        select_strip_tab(app, key);
++                    }
+                 }
+             }
+             // Double-clicking a saved document's tab renames its file, as in Finder and File Explorer.
 diff --git a/crates/ui-egui/src/chrome/view_rail.rs b/crates/ui-egui/src/chrome/view_rail.rs
 index 9b5009221..9face27d0 100644
 --- a/crates/ui-egui/src/chrome/view_rail.rs
@@ -564,10 +628,10 @@ index 58a6c82f6..816b676e8 100644
  mod xfa;
 diff --git a/crates/ui-egui/tests/it/viewer_mode.rs b/crates/ui-egui/tests/it/viewer_mode.rs
 new file mode 100644
-index 000000000..b4f51cc5a
+index 000000000..903d58930
 --- /dev/null
 +++ b/crates/ui-egui/tests/it/viewer_mode.rs
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,445 @@
 +//! Viewer mode (`view.viewer_mode`): a tabs-and-pages window for reading several PDFs. A button in
 +//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the title bar's button and ⌘E turn
 +//! it off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
@@ -958,8 +1022,63 @@ index 000000000..b4f51cc5a
 +    assert!(h.state().viewer_mode.enabled, "viewer mode stays on");
 +    assert_eq!(h.state().quick_tool, pdfcraft_ui_egui::QuickTool::Select, "Edit's text tool does not come on unseen");
 +}
++
++/// One wheel notch over `at`: `dy` 1.0 turns it up, -1.0 down.
++fn wheel_at(h: &mut Harness<'static, PdfCraftApp>, at: egui::Pos2, dy: f32) {
++    h.event(egui::Event::PointerMoved(at));
++    h.run_steps(1);
++    h.event(egui::Event::MouseWheel {
++        unit: egui::MouseWheelUnit::Line,
++        delta: egui::vec2(0.0, dy),
++        phase: egui::TouchPhase::Move,
++        modifiers: Modifiers::NONE,
++        source: egui::MouseWheelSource::Unknown,
++    });
++    h.run_steps(3);
++}
++
++#[test]
++fn the_wheel_over_the_tabs_brings_the_next_or_previous_document_to_the_front() {
++    let mut h = harness(&["a.pdf", "b.pdf", "c.pdf"]);
++    let over = h.get_by_role_and_label(Role::Tab, "b.pdf").rect().center();
++    wheel_at(&mut h, over, 1.0);
++    assert_eq!(h.state().active, Some(2), "outside viewer mode the wheel shows no other document");
++    run(&mut h, "view.viewer_mode");
++    let over = h.get_by_role_and_label(Role::Tab, "b.pdf").rect().center();
++    for (dy, front, why) in [
++        (1.0, 1, "a notch up shows the previous document"),
++        (1.0, 0, "and the one before"),
++        (1.0, 0, "it stops at the first"),
++        (-1.0, 1, "a notch down shows the next document"),
++    ] {
++        wheel_at(&mut h, over, dy);
++        assert_eq!(h.state().active, Some(front), "{why}");
++    }
++    assert!(h.state().viewer_mode.enabled, "the wheel stays in viewer mode");
++}
++
++#[test]
++fn the_wheel_steps_over_a_tab_group_without_folding_it() {
++    let mut h = harness(&["a.pdf", "b.pdf", "c.pdf"]);
++    let gid = h.state_mut().create_tab_group("Work".into(), pdfcraft_ui_egui::TabGroupColor::Cyan);
++    h.state_mut().add_tab_to_group(1, gid);
++    h.state_mut().add_tab_to_group(2, gid);
++    h.state_mut().active = Some(0);
++    run(&mut h, "view.viewer_mode");
++    let over = h.get_by_role_and_label(Role::Tab, "a.pdf").rect().center();
++    let folded = |h: &Harness<'static, PdfCraftApp>| h.state().tab_groups.iter().any(|g| g.collapsed);
++    wheel_at(&mut h, over, -1.0);
++    assert_eq!(h.state().active, Some(1), "a notch down goes past the group's pill to its first document");
++    assert!(!folded(&h), "the group stays open");
++    wheel_at(&mut h, over, 1.0);
++    assert_eq!(h.state().active, Some(0), "a notch up goes back past the pill");
++    assert!(!folded(&h), "the group stays open");
++    h.get_by_role_and_label(Role::Tab, "Work").click();
++    h.run_steps(3);
++    assert!(folded(&h), "a click on the pill still folds the group");
++}
 diff --git a/parity/acrobat-features.toml b/parity/acrobat-features.toml
-index 10cd5e870..e93ee354d 100644
+index 10cd5e870..35ce97e77 100644
 --- a/parity/acrobat-features.toml
 +++ b/parity/acrobat-features.toml
 @@ -1120,6 +1120,30 @@ tools = []
@@ -975,8 +1094,8 @@ index 10cd5e870..e93ee354d 100644
 +status = "shipped"
 +commands = ["view.viewer_mode"]
 +tools = []
-+evidence = ["crates/ui-egui/tests/it/viewer_mode.rs::the_title_bar_button_the_shortcut_and_escape_switch_viewer_mode", "crates/ui-egui/tests/it/viewer_mode.rs::viewer_mode_hides_the_mode_bar_and_the_tools", "crates/ui-egui/tests/it/viewer_mode.rs::viewer_mode_tabs_close_and_step_with_the_keyboard", "crates/ui-egui/tests/it/viewer_mode.rs::viewer_mode_pages_turn_with_the_page_keys", "crates/ui-egui/tests/it/viewer_mode.rs::picking_a_tool_in_viewer_mode_brings_the_interface_back"]
-+notes = "View ▸ Viewer mode, Ctrl+E or the eye button in the title bar keeps the title bar with its document tabs and the pages, and hides the mode bar, the view rail, the dock panels and the quick toolbar (#5782). Tabs still close (×, middle click, Ctrl+W) and step (Ctrl+Tab); the page keys turn pages. Esc, the eye button or Ctrl+E bring the interface back, and so does picking a tool, workspace or the page grid. Unlike full screen mode it is not a presentation: the window, its size and its tabs stay as they are."
++evidence = ["crates/ui-egui/tests/it/viewer_mode.rs::the_title_bar_button_the_shortcut_and_escape_switch_viewer_mode", "crates/ui-egui/tests/it/viewer_mode.rs::viewer_mode_hides_the_mode_bar_and_the_tools", "crates/ui-egui/tests/it/viewer_mode.rs::viewer_mode_tabs_close_and_step_with_the_keyboard", "crates/ui-egui/tests/it/viewer_mode.rs::viewer_mode_pages_turn_with_the_page_keys", "crates/ui-egui/tests/it/viewer_mode.rs::picking_a_tool_in_viewer_mode_brings_the_interface_back", "crates/ui-egui/tests/it/viewer_mode.rs::the_wheel_over_the_tabs_brings_the_next_or_previous_document_to_the_front", "crates/ui-egui/tests/it/viewer_mode.rs::the_wheel_steps_over_a_tab_group_without_folding_it"]
++notes = "View ▸ Viewer mode, Ctrl+E or the eye button in the title bar keeps the title bar with its document tabs and the pages, and hides the mode bar, the view rail, the dock panels and the quick toolbar (#5782). Tabs still close (×, middle click, Ctrl+W) and step (Ctrl+Tab, or the wheel over the tabs, which steps over a group's pill); the page keys turn pages. Esc, the eye button or Ctrl+E bring the interface back, and so does picking a tool, workspace or the page grid. Unlike full screen mode it is not a presentation: the window, its size and its tabs stay as they are."
 +
 +[[feature]]
 +id = "view.viewer-set"
