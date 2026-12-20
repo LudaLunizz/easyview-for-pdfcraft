@@ -12,13 +12,13 @@ v0.4.2 (19 Dec 2026): README only (copyright line), same patch as v0.4.0. Turn o
 
 - **Tools:** picking a tool or workspace (from the palette, a shortcut or Home) brings the full interface back, so no tool works unseen; Select, Hand and Marquee zoom stay in viewer mode. The page grid closes on entering.
 - **Turn on:** the eye button in the title bar, View ▸ Viewer mode, or Ctrl+E (⌘E on macOS). **Turn off:** the crossed-out eye in the title bar, Ctrl+E or Esc. Viewer mode keeps the title bar with its tabs and the pages; the mode bar, the side rail, the panels and the quick toolbar go away.
-- **Tabs:** click to switch; close with the ×, a middle click, Ctrl+W or the right-click menu (unsaved changes ask first); Ctrl+Tab / Ctrl+Shift+Tab step through them.
+- **Tabs:** click to switch, or turn the mouse wheel over the tabs to bring the next or previous PDF to the front (one per notch, stopping at the ends; a tab group's pill is stepped over, not folded); close with the ×, a middle click, Ctrl+W or the right-click menu (unsaved changes ask first); Ctrl+Tab / Ctrl+Shift+Tab step through them.
 - **Pages:** Page Up/Down, Home/End, arrows and the wheel work as usual.
 - **My set (the PDFs you read every day):** open them, then press the bookmark button in the title bar (in viewer mode) (or View ▸ My set ▸ Save open tabs as my set). From then on the files button next to it (or View ▸ My set ▸ Open my set in viewer mode) opens them all together in viewer mode. Files already open are not opened twice; moved or deleted files are reported. The set is kept in PdfCraft's own settings, as absolute paths; files never saved to disk are left out. A set saved with the PdfCraft 0.22.0 build comes over when PdfCraft moves its old settings file to the new one.
 - **My set at startup:** View ▸ My set ▸ Open my set at startup (a checkbox, off by default) opens the set in viewer mode whenever PdfCraft starts without a file. A PDF you double-click still opens alone.
 - The patch follows PdfCraft's own contributor rules (`AGENTS.md`): user-facing text goes through `tl!`, no lint `allow`s, `parity/acrobat-features.toml` has entries `view.viewer-mode` and `view.viewer-set` citing the tests, so it can be taken into PdfCraft as one PR.
 - These are registered commands (`view.viewer_mode`, `view.viewer_set.open`, `view.viewer_set.save`, `view.viewer_set.at_start`), so they are in the palette and the shortcuts list too.
-- Twenty UI tests in `crates/ui-egui/tests/it/viewer_mode.rs` pass on PdfCraft main. The 0.22.0 version was tried by hand in a real window by the maintainer; the port to main is tested in the UI harness only so far.
+- Twenty-two UI tests in `crates/ui-egui/tests/it/viewer_mode.rs` pass on PdfCraft main. The 0.22.0 version was tried by hand in a real window by the maintainer; the port to main is tested in the UI harness only so far.
 
 ## Apply
 
@@ -37,7 +37,7 @@ The build takes a while the first time (about 15 minutes on a fast PC). The prog
 
 > **Turn off PdfCraft's update check, or it removes EasyView.** PdfCraft checks for updates when it starts. Your EasyView build reports an older version than the newest PdfCraft release, so PdfCraft downloads the stock release and installs it over your build: after the next start the eye button and the viewer strip are gone. Before you run your build, turn off **Edit ▸ Preferences ▸ General ▸ Check for updates when PdfCraft starts** (in the settings file: `update_check_at_start = false` under `[layout]`), and don't press Update in Help ▸ Check for updates. To move to a newer PdfCraft, build EasyView again on top of it.
 
-The twenty viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 10 Dec 2026), and CI runs them on every change. On a newer PdfCraft the patch may need changes; the places it touches most are the window shell (`crates/ui-egui/src/chrome.rs`), the dock (`crates/ui-egui/src/panels/side_panels.rs`) and the settings (`crates/ui-egui/src/app/settings.rs`).
+The twenty-two viewer-mode tests pass on that commit (`cargo test -p pdfcraft-ui-egui --test it viewer_mode`, 20 Dec 2026), and CI runs them on every change. On a newer PdfCraft the patch may need changes; the places it touches most are the window shell (`crates/ui-egui/src/chrome.rs`), the dock (`crates/ui-egui/src/panels/side_panels.rs`) and the settings (`crates/ui-egui/src/app/settings.rs`).
 
 ## License
 
