@@ -1,7 +1,7 @@
 name: CI
 
 # The patch must apply to the PdfCraft commit it was made against (pinned in
-# scripts/check-patch.sh), build for the web (wasm) and pass its viewer mode tests there.
+# scripts/check-patch.rs), build for the web (wasm) and pass its viewer mode tests there.
 # A weekly run also tries PdfCraft's current main, as an early warning that the patch
 # needs a rebase.
 on:
@@ -25,7 +25,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/check-patch.sh pinned
+      - run: cargo test --locked
+      - run: cargo run --locked --quiet -- pinned
 
   # Applying is not enough: v0.2.1 applied cleanly and broke the web build (#18).
   build:
@@ -48,7 +49,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
           rustup default stable
-      - run: scripts/check-patch.sh pinned "$RUNNER_TEMP"
+      - run: cargo run --locked --quiet -- pinned "$RUNNER_TEMP"
       - name: Web (wasm) build
         working-directory: ${{ runner.temp }}/pdfcraft
         run: cargo check --locked -p pdfcraft-ui-egui --target wasm32-unknown-unknown
@@ -62,8 +63,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Not applying is reported as a warning annotation, not as a red job (#24).
-      - name: scripts/check-patch.sh main
+      - name: cargo run -- main
         run: |
-          if ! scripts/check-patch.sh main; then
+          if ! cargo run --locked --quiet -- main; then
             echo "::warning title=Patch needs a rebase::The patch no longer applies to PdfCraft main. The pinned release still works; rebase the patch before moving to the next PdfCraft release."
           fi

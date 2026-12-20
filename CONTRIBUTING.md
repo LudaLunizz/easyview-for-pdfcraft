@@ -11,7 +11,7 @@ mode (see the [README](README.md)).
 | Path | What |
 |---|---|
 | `patches/0001-viewer-mode.patch` | the patch, made against the PdfCraft commit named in the README |
-| `scripts/check-patch.sh` | applies the patch to a PdfCraft checkout (what CI runs; `pinned DIR` keeps the patched checkout) |
+| `scripts/check-patch.rs` | applies the patch to a PdfCraft checkout: `cargo run -- pinned` (what CI runs; `cargo run -- pinned DIR` keeps the patched checkout, `cargo test` tests the tool) |
 
 To change the patch, apply it to a PdfCraft checkout, edit there, run the
 tests, and regenerate the patch with `git diff --binary` (run `git add -N` on new
@@ -32,7 +32,7 @@ pinned PdfCraft commit and, as an early warning, to PdfCraft's current `main`
 (shown as a yellow warning in the run summary, not as a failed job).
 On the pinned commit it also builds the patch for the web (wasm) and runs the
 viewer-mode tests.
-The pinned commit is set in one place, `scripts/check-patch.sh`; change it
+The pinned commit is set in one place, `scripts/check-patch.rs`; change it
 together with the README when you rebase the patch.
 
 ## Conventions
