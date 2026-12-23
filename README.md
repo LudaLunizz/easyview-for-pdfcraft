@@ -4,6 +4,8 @@
 
 A "viewer mode" for [PdfCraft](https://github.com/storytold/pdfcraft): a stripped-down, browser-like window with only a tab strip and the page area, for reading several PDFs side by side in tabs.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/LudaLunizz/easyview-for-pdfcraft/main/assets/demo-dark.gif"><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/LudaLunizz/easyview-for-pdfcraft/main/assets/demo-light.gif"><img src="https://raw.githubusercontent.com/LudaLunizz/easyview-for-pdfcraft/main/assets/demo-dark.gif" width="860" alt="PdfCraft with EasyView: the full editor with three PDFs open, then viewer mode hides the tools and panels so only the tabs and the page are left, and Ctrl+Tab steps through the open PDFs"></picture>
+
 PdfCraft has no plugin system, so this ships as a source patch.
 
 ## Status: v0.5.0 (latest release, for PdfCraft main `5a110ea`, 0.23.1)
