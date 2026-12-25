@@ -6,8 +6,11 @@
 //!   DIR     keep the patched checkout in DIR/pdfcraft (CI builds it there); without it the
 //!           check runs in a temporary folder that is removed afterwards. DIR/pdfcraft
 //!           must not exist yet.
+//!
+//! Exit codes: 0 the patch applies, 3 it does not, 2 wrong use, 1 anything else (a failed fetch).
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,15 +23,48 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args, PDFCRAFT) {
         Ok(()) => ExitCode::SUCCESS,
-        Err((code, why)) => {
-            eprintln!("{why}");
-            ExitCode::from(code)
+        Err(failure) => {
+            eprintln!("{failure}");
+            ExitCode::from(failure.code())
         }
     }
 }
 
-/// The whole check for `args` against `remote`; an error carries the exit code (2: wrong use, 1: the check failed).
-fn run(args: &[String], remote: &str) -> Result<(), (u8, String)> {
+/// Why the check stopped.
+#[derive(Debug)]
+enum Failure {
+    /// Wrong arguments, or a DIR already in use: nothing was touched.
+    Usage(String),
+    /// A folder could not be made, or git could not be started.
+    Io(PathBuf, std::io::Error),
+    /// git ran and failed (the fetch, for one).
+    Git(String),
+    /// The patch does not apply: it needs a rebase.
+    NoApply(String),
+}
+
+impl Failure {
+    /// The exit code: 2 for wrong use, 3 for a patch that does not apply, 1 for anything else.
+    fn code(&self) -> u8 {
+        match self {
+            Self::Usage(_) => 2,
+            Self::NoApply(_) => 3,
+            Self::Io(..) | Self::Git(_) => 1,
+        }
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(why) | Self::Git(why) | Self::NoApply(why) => f.write_str(why),
+            Self::Io(path, e) => write!(f, "{}: {e}", path.display()),
+        }
+    }
+}
+
+/// The whole check for `args` against `remote`.
+fn run(args: &[String], remote: &str) -> Result<(), Failure> {
     // Check the argument before touching any folder.
     let reference = match args
         .first()
@@ -38,7 +74,11 @@ fn run(args: &[String], remote: &str) -> Result<(), (u8, String)> {
     {
         "pinned" => PINNED,
         "main" => "main",
-        _ => return Err((2, "usage: cargo run -- pinned|main [DIR]".into())),
+        _ => {
+            return Err(Failure::Usage(
+                "usage: cargo run -- pinned|main [DIR]".into(),
+            ));
+        }
     };
     let patch = Path::new(env!("CARGO_MANIFEST_DIR")).join("patches/0001-viewer-mode.patch");
     match args.get(1).filter(|dir| !dir.is_empty()) {
@@ -46,34 +86,24 @@ fn run(args: &[String], remote: &str) -> Result<(), (u8, String)> {
             let work = Path::new(dir).join("pdfcraft");
             // A checkout left by an earlier run would keep its old remote, files and patch: start clean.
             if work.exists() {
-                return Err((
-                    2,
-                    format!(
-                        "{} exists already; remove it or pick another DIR",
-                        work.display()
-                    ),
-                ));
+                return Err(Failure::Usage(format!(
+                    "{} exists already; remove it or pick another DIR",
+                    work.display()
+                )));
             }
-            check(remote, reference, &patch, &work, true).map_err(|why| (1, why))
+            check(remote, reference, &patch, &work)?;
+            apply(&work, &patch)
         }
         None => {
-            let temp = TempDir::new().map_err(|e| (1, format!("temporary folder: {e}")))?;
-            check(remote, reference, &patch, &temp.0.join("pdfcraft"), false)
-                .map_err(|why| (1, why))
+            let temp = TempDir::new().map_err(|e| Failure::Io(std::env::temp_dir(), e))?;
+            check(remote, reference, &patch, &temp.0.join("pdfcraft"))
         }
     }
 }
 
-/// Fetches `reference` of `remote` into a new repository at `work` and checks that `patch` applies there;
-/// with `keep`, applies it too.
-fn check(
-    remote: &str,
-    reference: &str,
-    patch: &Path,
-    work: &Path,
-    keep: bool,
-) -> Result<(), String> {
-    std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
+/// Fetches `reference` of `remote` into a new repository at `work` and checks that `patch` applies there.
+fn check(remote: &str, reference: &str, patch: &Path, work: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(work).map_err(|e| Failure::Io(work.to_owned(), e))?;
     git(work, ["init", "-q"])?;
     git(work, ["remote", "add", "origin", remote])?;
     git(work, ["fetch", "-q", "--depth", "1", "origin", reference])?;
@@ -89,17 +119,24 @@ fn check(
             OsStr::new("--check"),
             patch.as_os_str(),
         ],
-    )?;
+    )
+    .map_err(|failure| match failure {
+        Failure::Git(why) => Failure::NoApply(why),
+        other => other,
+    })?;
     println!("patch applies");
-    if keep {
-        git(work, [OsStr::new("apply"), patch.as_os_str()])?;
-        println!("patched checkout kept in {}", work.display());
-    }
+    Ok(())
+}
+
+/// Applies `patch` in the checkout at `work`, which is kept.
+fn apply(work: &Path, patch: &Path) -> Result<(), Failure> {
+    git(work, [OsStr::new("apply"), patch.as_os_str()])?;
+    println!("patched checkout kept in {}", work.display());
     Ok(())
 }
 
 /// Runs git in `work`; its messages go to the terminal, its output comes back trimmed.
-fn git<S: AsRef<OsStr>>(work: &Path, args: impl IntoIterator<Item = S>) -> Result<String, String> {
+fn git<S: AsRef<OsStr>>(work: &Path, args: impl IntoIterator<Item = S>) -> Result<String, Failure> {
     let args: Vec<OsString> = args
         .into_iter()
         .map(|arg| arg.as_ref().to_owned())
@@ -110,10 +147,14 @@ fn git<S: AsRef<OsStr>>(work: &Path, args: impl IntoIterator<Item = S>) -> Resul
         .args(&args)
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|e| format!("git: {e}"))?;
+        .map_err(|e| Failure::Io(PathBuf::from("git"), e))?;
     if !out.status.success() {
         let shown: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
-        return Err(format!("git {} failed ({})", shown.join(" "), out.status));
+        return Err(Failure::Git(format!(
+            "git {} failed ({})",
+            shown.join(" "),
+            out.status
+        )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
@@ -140,7 +181,10 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // Drop cannot fail: say what is left behind.
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove {}: {e}", self.0.display());
+        }
     }
 }
 
@@ -189,14 +233,15 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let (remote, patch) = upstream(&temp.0);
         let checked = temp.0.join("checked");
-        check(&remote, "main", &patch, &checked, false).unwrap();
+        check(&remote, "main", &patch, &checked).unwrap();
         assert_eq!(
             std::fs::read_to_string(checked.join("a.txt")).unwrap(),
             "one\n",
             "only checked"
         );
         let kept = temp.0.join("kept");
-        check(&remote, "main", &patch, &kept, true).unwrap();
+        check(&remote, "main", &patch, &kept).unwrap();
+        apply(&kept, &patch).unwrap();
         assert_eq!(
             std::fs::read_to_string(kept.join("a.txt")).unwrap(),
             "two\n",
@@ -215,7 +260,10 @@ mod tests {
         )
         .unwrap();
         let work = temp.0.join("work");
-        assert!(check(&remote, "main", &stale, &work, true).is_err());
+        assert!(matches!(
+            check(&remote, "main", &stale, &work),
+            Err(Failure::NoApply(_))
+        ));
         assert_eq!(
             std::fs::read_to_string(work.join("a.txt")).unwrap(),
             "one\n",
@@ -227,7 +275,9 @@ mod tests {
     fn a_wrong_argument_or_a_used_dir_stops_before_any_fetch() {
         // An unreachable remote: getting past the checks would fail with 1, not 2.
         assert_eq!(
-            run(&strings(&["latest"]), "file:///nowhere").unwrap_err().0,
+            run(&strings(&["latest"]), "file:///nowhere")
+                .unwrap_err()
+                .code(),
             2
         );
         let temp = TempDir::new().unwrap();
@@ -236,11 +286,13 @@ mod tests {
         assert_eq!(
             run(&strings(&["pinned", &dir]), "file:///nowhere")
                 .unwrap_err()
-                .0,
+                .code(),
             2
         );
         assert_eq!(
-            run(&strings(&["main"]), "file:///nowhere").unwrap_err().0,
+            run(&strings(&["main"]), "file:///nowhere")
+                .unwrap_err()
+                .code(),
             1
         );
     }
