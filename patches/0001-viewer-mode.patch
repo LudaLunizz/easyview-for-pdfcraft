@@ -29,7 +29,7 @@ index e2c90ce10..e0795f351 100644
      // a tab's right-click menu also splits right or down with any tab.
      c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index 08f0d0dbd..b2a2755b5 100644
+index 08f0d0dbd..a48346670 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
 @@ -559,6 +559,7 @@ impl PdfCraftApp {
@@ -40,7 +40,16 @@ index 08f0d0dbd..b2a2755b5 100644
          }
      }
  
-@@ -651,9 +652,151 @@ impl PdfCraftApp {
+@@ -568,6 +569,8 @@ impl PdfCraftApp {
+         ((self.left_open() && matches!(self.left, LeftPanel::Tool("form") | LeftPanel::CalculationOrder))
+             || matches!(self.quick_tool, QuickTool::Field(_)))
+             && !self.form_preview
++            // Viewer mode hides the form panel: its fields are filled there, not moved.
++            && !self.viewer_mode.enabled
+     }
+ 
+     pub fn active_ids(&self) -> Option<(usize, DocId)> {
+@@ -651,9 +654,159 @@ impl PdfCraftApp {
          }
      }
  
@@ -73,27 +82,36 @@ index 08f0d0dbd..b2a2755b5 100644
 +        self.viewer_mode.enabled = on;
 +    }
 +
-+    /// What a command can change that viewer mode hides: the quick tool, the workspace, the tool
-+    /// panel and the page grid. See [`Self::leave_viewer_mode_for_tools`].
-+    pub(crate) fn viewer_tools_state(&self) -> (crate::QuickTool, crate::Mode, crate::LeftPanel, bool, bool) {
++    /// What a command can change that viewer mode hides: the workspace, the tool panel and the
++    /// page grid. See [`Self::leave_viewer_mode_for_tools`].
++    pub(crate) fn viewer_tools_state(&self) -> (crate::Mode, crate::LeftPanel, bool, bool) {
 +        let grid = self.active.and_then(|i| self.views.get(i)).is_some_and(|v| v.organize);
-+        (self.quick_tool, self.mode, self.left, self.left_open(), grid)
++        (self.mode, self.left, self.left_open(), grid)
 +    }
 +
-+    /// A command run in viewer mode that picked a tool, a workspace, a tool panel or the page grid
-+    /// (from the palette, a shortcut or the control channel) needs the interface viewer mode
-+    /// hides: viewer mode is left, so the tool is not active unseen. Select, Hand and Marquee zoom
-+    /// only move around the pages, and Read mode hides the tools itself, so those stay.
-+    pub(crate) fn leave_viewer_mode_for_tools(&mut self, before: (crate::QuickTool, crate::Mode, crate::LeftPanel, bool, bool)) {
-+        use crate::QuickTool::{Hand, MarqueeZoom, Select};
++    /// A command run in viewer mode that picked a workspace, a tool panel or the page grid (from
++    /// the palette, a shortcut or the control channel) needs the interface viewer mode hides:
++    /// viewer mode is left, so the tool is not active unseen. Read mode hides the tools itself, so
++    /// entering or leaving it keeps viewer mode.
++    pub(crate) fn leave_viewer_mode_for_tools(&mut self, before: (crate::Mode, crate::LeftPanel, bool, bool)) {
 +        if !self.viewer_mode.enabled {
 +            return;
 +        }
-+        let (tool, mode, left, left_open, grid) = self.viewer_tools_state();
-+        let tool_picked = tool != before.0 && !matches!(tool, Select | Hand | MarqueeZoom);
-+        let mode_picked = mode != before.1 && mode != crate::Mode::Read;
-+        let panel_picked = left_open && (left != before.2 || !before.3);
-+        if tool_picked || mode_picked || panel_picked || grid && !before.4 {
++        let (mode, left, left_open, grid) = self.viewer_tools_state();
++        let mode_picked = mode != before.0 && mode != crate::Mode::Read && before.0 != crate::Mode::Read;
++        let panel_picked = left_open && (left != before.1 || !before.2);
++        if mode_picked || panel_picked || grid && !before.3 {
++            self.viewer_mode.enabled = false;
++        }
++        self.leave_viewer_mode_for_hidden_tool();
++    }
++
++    /// Entering viewer mode puts the tool down, so any tool but Select, Hand and Marquee zoom (which
++    /// only move around the pages) was picked since, however: a command, the page's menu, or a text
++    /// box that could not be put down. Viewer mode is left, so the tool is not active unseen.
++    pub(crate) fn leave_viewer_mode_for_hidden_tool(&mut self) {
++        use crate::QuickTool::{Hand, MarqueeZoom, Select};
++        if self.viewer_mode.enabled && !matches!(self.quick_tool, Select | Hand | MarqueeZoom) {
 +            self.viewer_mode.enabled = false;
 +        }
 +    }
@@ -142,7 +160,8 @@ index 08f0d0dbd..b2a2755b5 100644
 +    }
 +
 +    /// At startup: open "my set" in viewer mode when that is switched on and no file was named
-+    /// to open (a double-clicked PDF opens alone).
++    /// on the command line (a double-clicked PDF opens alone; on macOS, Finder hands it over after
++    /// start, so it opens next to the set).
 +    pub fn open_viewer_set_at_start(&mut self, ctx: &egui::Context, files: &[String]) {
 +        if self.viewer_mode.at_start && files.is_empty() && !self.viewer_mode.set.is_empty() {
 +            self.open_viewer_set(ctx);
@@ -170,21 +189,19 @@ index 08f0d0dbd..b2a2755b5 100644
 +        for path in &found {
 +            self.open_recent(path);
 +        }
-+        // The set's first file comes to the front, whether its tab is new or was open already; the
-+        // others still opening in the background must not take the front as each one lands. The web
-+        // build opens no files from paths, so it has no background opens.
++        // The set's first file comes to the front, whether its tab is new, was open already or was
++        // still opening (last session's files reopen at start too): no other file still opening
++        // takes the front as it lands. The web build opens no files from paths, so it has no
++        // background opens.
 +        #[cfg(not(target_arch = "wasm32"))]
 +        if let Some(first) = &front {
 +            use crate::app::files::same_file;
-+            let set = &self.viewer_mode.set;
-+            let behind = |path: Option<&str>| path.is_some_and(|path| !same_file(path, first) && set.iter().any(|s| same_file(s, path)));
++            let is_first = |path: Option<&str>| path.is_some_and(|path| same_file(path, first));
 +            for p in &mut self.pending_opens {
-+                if behind(p.path.as_deref()) {
-+                    p.activate = false;
-+                }
++                p.activate = is_first(p.path.as_deref());
 +            }
-+            if let Some(prompt) = self.password_prompt.as_mut().filter(|p| behind(p.path.as_deref())) {
-+                prompt.activate = false;
++            if let Some(prompt) = self.password_prompt.as_mut() {
++                prompt.activate = is_first(prompt.path.as_deref());
 +            }
 +        }
 +        if let Some(i) = front.and_then(|p| self.tab_showing(&p)) {
@@ -194,8 +211,16 @@ index 08f0d0dbd..b2a2755b5 100644
      }
  
      /// The pages are covered, and no page key reaches them, a menu click's included: by a dialog or
+@@ -913,6 +1066,7 @@ impl PdfCraftApp {
+             }
+         }
+         self.apply_text_of_put_down_tool(ctx);
++        self.leave_viewer_mode_for_hidden_tool();
+         self.process_pending_edits(ctx);
+         self.poll_export();
+         self.auto_ocr_scanned_page(ctx);
 diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
-index 5caff6b89..fba7a7a00 100644
+index 5caff6b89..094f2583f 100644
 --- a/crates/ui-egui/src/app/commands.rs
 +++ b/crates/ui-egui/src/app/commands.rs
 @@ -49,6 +49,8 @@ impl PdfCraftApp {
@@ -207,6 +232,17 @@ index 5caff6b89..fba7a7a00 100644
          // The tool's panel shows, not the expanded All tools view over it.
          self.all_tools_full = false;
          // Edit a PDF turns on Edit text & images at once, as the Edit tab does (`enter_mode`), so
+@@ -194,6 +196,10 @@ impl PdfCraftApp {
+     /// keeps comment tools from reopening it; opening it again lets them (#225). A choice made in
+     /// Read mode replaces the pane saved on the way in, so leaving Read mode doesn't undo it.
+     pub fn choose_right_panel(&mut self, panel: Option<RightPanel>) {
++        // A panel chosen (F4, View ▸ Side panels) shows only with the interface viewer mode hides.
++        if panel.is_some() {
++            self.viewer_mode.enabled = false;
++        }
+         self.right_panel_chosen(self.right(), panel);
+         self.set_right(panel);
+         if let Some(panel) = panel {
 diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
 index b44721fe2..2b3fd72b6 100644
 --- a/crates/ui-egui/src/app/files.rs
@@ -342,7 +378,7 @@ index e3a1452f4..207472f0c 100644
              if !embedded {
                  Button::command("help.discord")
 diff --git a/crates/ui-egui/src/chrome/doc_tabs.rs b/crates/ui-egui/src/chrome/doc_tabs.rs
-index 271a33eda..42c0e3839 100644
+index 271a33eda..a8f12c831 100644
 --- a/crates/ui-egui/src/chrome/doc_tabs.rs
 +++ b/crates/ui-egui/src/chrome/doc_tabs.rs
 @@ -59,9 +59,12 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
@@ -369,7 +405,7 @@ index 271a33eda..42c0e3839 100644
      show_group_editor(app, ui, place, &seen_groups, &group_rects);
      show_tab_context_menu(app, ui, place, &response);
  }
-@@ -329,12 +332,33 @@ fn select_strip_tab(app: &mut PdfCraftApp, tab: StripTab) {
+@@ -329,12 +332,35 @@ fn select_strip_tab(app: &mut PdfCraftApp, tab: StripTab) {
      }
  }
  
@@ -391,8 +427,10 @@ index 271a33eda..42c0e3839 100644
 +    selected: Option<&StripTab>,
 +    output: TabStripOutput<StripTab>,
 +) {
-+    // A selection made in a pass the wheel turned in is the wheel's (viewer mode's `wheel_selects`), not a click.
-+    let wheeled = app.viewer_mode.enabled && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })));
++    // A selection made in a pass the wheel turned in, without a click (trackpad momentum can
++    // outlast a flick of the page), is the wheel's (viewer mode's `wheel_selects`).
++    let wheeled =
++        app.viewer_mode.enabled && ui.input(|i| !i.pointer.any_click() && i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })));
      for event in output.response.events {
          match event {
              CollectionEvent::Selection(SelectionChange::Set(keys)) => {
@@ -546,7 +584,7 @@ index 45b2f02e2..114e6d5f5 100644
          view.push(Node::Separator);
          view.push(Node::submenu(tl!("Tools"), self.tools_menu(&used, mac)));
 diff --git a/crates/ui-egui/src/panels/side_panels.rs b/crates/ui-egui/src/panels/side_panels.rs
-index 87d0e4fde..7668eb07d 100644
+index 87d0e4fde..4ab745799 100644
 --- a/crates/ui-egui/src/panels/side_panels.rs
 +++ b/crates/ui-egui/src/panels/side_panels.rs
 @@ -596,7 +596,7 @@ fn document_view(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
@@ -582,6 +620,16 @@ index 87d0e4fde..7668eb07d 100644
      let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
      let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
      let anchor = rail_anchor(app);
+@@ -772,7 +778,8 @@ pub(crate) fn set_panel_visible(app: &mut PdfCraftApp, panel: PanelId, visible:
+ 
+ /// Whether the left panel `panel` is the one the tool panels show and the dock has them open.
+ pub(crate) fn panel_visible(app: &PdfCraftApp, panel: LeftPanel) -> bool {
+-    app.left == panel && app.dock.layout().contains(&PanelId::Tools)
++    // Viewer mode hides the Tools panel without closing it.
++    app.left == panel && app.dock.layout().contains(&PanelId::Tools) && !app.viewer_mode.enabled
+ }
+ 
+ /// Moves the column holding `panel` to the `edge` dock.
 diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
 index 9b15d3f61..51f9c58cf 100644
 --- a/crates/ui-egui/src/state.rs
@@ -628,10 +676,10 @@ index 58a6c82f6..816b676e8 100644
  mod xfa;
 diff --git a/crates/ui-egui/tests/it/viewer_mode.rs b/crates/ui-egui/tests/it/viewer_mode.rs
 new file mode 100644
-index 000000000..903d58930
+index 000000000..f2ef295cb
 --- /dev/null
 +++ b/crates/ui-egui/tests/it/viewer_mode.rs
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,527 @@
 +//! Viewer mode (`view.viewer_mode`): a tabs-and-pages window for reading several PDFs. A button in
 +//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the title bar's button and ⌘E turn
 +//! it off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
@@ -767,8 +815,90 @@ index 000000000..903d58930
 +    assert!(h.query_by_label("Save open tabs as my set").is_some());
 +    assert!(h.query_by_label("Viewer mode").is_none(), "the entry button gives way to the way back");
 +    assert!(h.query_by_label("Keyboard shortcuts").is_none(), "the title bar's other buttons are gone");
++    assert!(h.query_by_role_and_label(Role::Tab, "Convert").is_none(), "no mode bar");
++    assert!(h.query_by_role_and_label(Role::Button, "Select").is_none(), "no quick toolbar");
 +    run(&mut h, "view.viewer_mode");
 +    assert!(h.query_by_label("Keyboard shortcuts").is_some(), "and come back on leaving");
++    assert!(h.query_by_role_and_label(Role::Tab, "Convert").is_some(), "the mode bar too");
++    assert!(h.query_by_role_and_label(Role::Button, "Select").is_some(), "and the quick toolbar");
++}
++
++#[test]
++fn a_hidden_form_panel_moves_no_fields_in_viewer_mode() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "form.prepare");
++    assert!(h.state().is_preparing());
++    run(&mut h, "view.viewer_mode");
++    assert!(h.state().viewer_mode.enabled);
++    assert!(!h.state().is_preparing(), "the panel is hidden, so its fields are not moved or deleted");
++    run(&mut h, "view.viewer_mode");
++    assert!(h.state().is_preparing(), "and back on leaving");
++}
++
++#[test]
++fn a_tool_picked_outside_a_command_brings_the_interface_back() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "view.viewer_mode");
++    // As the page's menu does: Edit this PDF.
++    h.state_mut().quick_tool = pdfcraft_ui_egui::QuickTool::EditText;
++    h.run_steps(3);
++    assert!(!h.state().viewer_mode.enabled, "the tool is not left active unseen");
++}
++
++#[test]
++fn a_side_panel_chosen_in_viewer_mode_brings_the_interface_back() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "view.viewer_mode");
++    run(&mut h, "view.side_panel");
++    assert!(!h.state().viewer_mode.enabled, "the panel would open unseen");
++}
++
++#[test]
++fn read_mode_on_and_off_keeps_viewer_mode() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "view.viewer_mode");
++    run(&mut h, "view.read_mode");
++    run(&mut h, "view.read_mode");
++    assert!(h.state().viewer_mode.enabled, "leaving Read mode picks no workspace");
++}
++
++#[test]
++fn escape_closes_find_before_it_leaves_viewer_mode() {
++    let mut h = harness(&["a.pdf"]);
++    run(&mut h, "view.viewer_mode");
++    run(&mut h, "edit.find");
++    assert!(h.state().views[0].find.is_some());
++    h.key_press(Key::Escape);
++    h.run_steps(3);
++    assert!(h.state().views[0].find.is_none(), "Esc closes Find first");
++    assert!(h.state().viewer_mode.enabled, "and only that");
++}
++
++#[test]
++fn my_set_takes_the_front_from_last_sessions_files_at_startup() {
++    let files = Files::new(["a.pdf".into(), "b.pdf".into()]);
++    let mut h = harness(&[]);
++    h.state_mut().reopen_last_session = true;
++    // Last session: a.pdf and b.pdf, b.pdf in front; the set is the same files, a.pdf first.
++    for f in &files.paths {
++        h.state_mut().open_path(f);
++    }
++    wait_until(&mut h, "both files open", |app| app.views.len() == 2);
++    assert_eq!(front_path(h.state()).as_deref(), Some(files.paths[1].as_str()));
++    h.state_mut().viewer_mode.set = files.paths.clone();
++    h.state_mut().viewer_mode.at_start = true;
++    let settings = h.state().settings_snapshot();
++
++    let mut later = harness_with(move |app| {
++        app.apply_settings(&settings);
++        // As main.rs starts: last session's files, then my set.
++        app.reopen_last_files(&[]);
++        app.open_viewer_set_at_start(&egui::Context::default(), &[]);
++    });
++    wait_until(&mut later, "both files open", |app| app.views.len() == 2);
++    later.run_steps(3);
++    assert!(later.state().viewer_mode.enabled);
++    assert_eq!(front_path(later.state()).as_deref(), Some(files.paths[0].as_str()), "the set's first file, not last session's front");
 +}
 +
 +#[test]
