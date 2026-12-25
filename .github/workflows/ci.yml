@@ -53,18 +53,31 @@ jobs:
       - name: Web (wasm) build
         working-directory: ${{ runner.temp }}/pdfcraft
         run: cargo check --locked -p pdfcraft-ui-egui --target wasm32-unknown-unknown
+      # The desktop app too: the patch starts my set from apps/pdfcraft/src/main.rs.
+      - name: Desktop app build
+        working-directory: ${{ runner.temp }}/pdfcraft
+        run: cargo build --locked -p pdfcraft
+      # The command registry test covers the patch's new commands; parity its feature entries.
       - name: Viewer mode tests
         working-directory: ${{ runner.temp }}/pdfcraft
-        run: cargo test --locked -p pdfcraft-ui-egui --test it viewer_mode
+        run: cargo test --locked -p pdfcraft-ui-egui --test it -- viewer_mode every_registered_command_is_implemented
+      - name: Parity entries
+        working-directory: ${{ runner.temp }}/pdfcraft
+        run: cargo xtask parity
 
   upstream-main:
     name: Applies to PdfCraft main (warning only)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Not applying is reported as a warning annotation, not as a red job (#24).
+      # Not applying is reported as a warning annotation, not as a red job (#24); a fetch that
+      # fails is no reason to rebase, so only exit code 3 (the patch does not apply) warns.
       - name: cargo run -- main
         run: |
-          if ! cargo run --locked --quiet -- main; then
+          status=0
+          cargo run --locked --quiet -- main || status=$?
+          if [ "$status" -eq 3 ]; then
             echo "::warning title=Patch needs a rebase::The patch no longer applies to PdfCraft main. The pinned release still works; rebase the patch before moving to the next PdfCraft release."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
           fi

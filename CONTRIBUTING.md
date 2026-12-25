@@ -11,7 +11,7 @@ mode (see the [README](README.md)).
 | Path | What |
 |---|---|
 | `patches/0001-viewer-mode.patch` | the patch, made against the PdfCraft commit named in the README |
-| `scripts/check-patch.rs` | applies the patch to a PdfCraft checkout: `cargo run -- pinned` (what CI runs; `cargo run -- pinned DIR` keeps the patched checkout, `cargo test` tests the tool) |
+| `scripts/check-patch.rs` | applies the patch to a PdfCraft checkout: `cargo run -- pinned` (what CI runs; `cargo run -- pinned DIR` keeps the patched checkout, `cargo test` tests the tool; exit code 3 = the patch does not apply, 1 = anything else, such as a failed fetch) |
 
 To change the patch, apply it to a PdfCraft checkout, edit there, run the
 tests, and regenerate the patch with `git diff --binary` (run `git add -N` on new
