@@ -378,7 +378,7 @@ index e3a1452f4..207472f0c 100644
              if !embedded {
                  Button::command("help.discord")
 diff --git a/crates/ui-egui/src/chrome/doc_tabs.rs b/crates/ui-egui/src/chrome/doc_tabs.rs
-index 271a33eda..a8f12c831 100644
+index 271a33eda..d50462230 100644
 --- a/crates/ui-egui/src/chrome/doc_tabs.rs
 +++ b/crates/ui-egui/src/chrome/doc_tabs.rs
 @@ -59,9 +59,12 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
@@ -405,18 +405,38 @@ index 271a33eda..a8f12c831 100644
      show_group_editor(app, ui, place, &seen_groups, &group_rects);
      show_tab_context_menu(app, ui, place, &response);
  }
-@@ -329,12 +332,35 @@ fn select_strip_tab(app: &mut PdfCraftApp, tab: StripTab) {
+@@ -329,12 +332,55 @@ fn select_strip_tab(app: &mut PdfCraftApp, tab: StripTab) {
      }
  }
  
 -fn handle_strip_output(app: &mut PdfCraftApp, ui: &egui::Ui, place: Place, entries: &[StripEntry], output: TabStripOutput<StripTab>) {
-+/// The tab past `pill` the way the wheel turned from `shown`: the wheel steps over a group's pill instead of
-+/// folding the group.
-+fn past_pill(entries: &[StripEntry], pill: &StripTab, shown: Option<&StripTab>) -> Option<StripTab> {
-+    let at = entries.iter().position(|e| &e.key == pill)?;
++/// Viewer mode's wheel over the tabs brings at most one document to the front per this many seconds, so a big
++/// file gets time to draw its pages before the next one is asked for.
++const WHEEL_STEP_SECS: f64 = 0.3;
++
++/// The tab next to `shown` the way the wheel turned toward `to`: one document per step however fast the wheel
++/// spins, over a group's pill instead of folding the group.
++fn wheel_neighbour(entries: &[StripEntry], to: &StripTab, shown: Option<&StripTab>) -> Option<StripTab> {
++    let at = entries.iter().position(|e| &e.key == to)?;
 +    let from = entries.iter().position(|e| Some(&e.key) == shown)?;
 +    let tab = |e: &&StripEntry| !matches!(e.key, StripTab::Group(_));
-+    if at > from { entries[at + 1..].iter().find(tab) } else { entries[..at].iter().rev().find(tab) }.map(|e| e.key.clone())
++    match at.cmp(&from) {
++        std::cmp::Ordering::Greater => entries[from + 1..].iter().find(tab),
++        std::cmp::Ordering::Less => entries[..from].iter().rev().find(tab),
++        std::cmp::Ordering::Equal => None,
++    }
++    .map(|e| e.key.clone())
++}
++
++/// Viewer mode's wheel step toward `to`, or none while the last step in `place` is younger than `WHEEL_STEP_SECS`.
++fn wheel_step(ui: &egui::Ui, place: Place, entries: &[StripEntry], to: &StripTab, shown: Option<&StripTab>) -> Option<StripTab> {
++    let last = ui.scope_id().with(("viewer mode wheel step", place));
++    let now = ui.input(|i| i.time);
++    if ui.ctx().data(|d| d.get_temp::<f64>(last)).is_some_and(|then| now - then < WHEEL_STEP_SECS) {
++        return None;
++    }
++    ui.ctx().data_mut(|d| d.insert_temp(last, now));
++    wheel_neighbour(entries, to, shown)
 +}
 +
 +fn handle_strip_output(
@@ -436,7 +456,7 @@ index 271a33eda..a8f12c831 100644
              CollectionEvent::Selection(SelectionChange::Set(keys)) => {
                  for key in keys {
 -                    select_strip_tab(app, key);
-+                    let key = if wheeled && matches!(key, StripTab::Group(_)) { past_pill(entries, &key, selected) } else { Some(key) };
++                    let key = if wheeled { wheel_step(ui, place, entries, &key, selected) } else { Some(key) };
 +                    if let Some(key) = key {
 +                        select_strip_tab(app, key);
 +                    }
@@ -676,10 +696,10 @@ index 58a6c82f6..816b676e8 100644
  mod xfa;
 diff --git a/crates/ui-egui/tests/it/viewer_mode.rs b/crates/ui-egui/tests/it/viewer_mode.rs
 new file mode 100644
-index 000000000..f2ef295cb
+index 000000000..747a226a5
 --- /dev/null
 +++ b/crates/ui-egui/tests/it/viewer_mode.rs
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,550 @@
 +//! Viewer mode (`view.viewer_mode`): a tabs-and-pages window for reading several PDFs. A button in
 +//! the title bar, ⌘E (Ctrl+E) and the View menu turn it on; Esc, the title bar's button and ⌘E turn
 +//! it off. Its tabs close with their ×, a middle click, ⌘W and the tab's menu, and Ctrl+Tab steps
@@ -1185,6 +1205,29 @@ index 000000000..f2ef295cb
 +        assert_eq!(h.state().active, Some(front), "{why}");
 +    }
 +    assert!(h.state().viewer_mode.enabled, "the wheel stays in viewer mode");
++}
++
++#[test]
++fn a_fast_wheel_brings_fewer_documents_to_the_front_than_it_turns_notches() {
++    let mut h = harness(&["a.pdf", "b.pdf", "c.pdf", "d.pdf"]);
++    run(&mut h, "view.viewer_mode");
++    let before = h.state().active.expect("a document is in front");
++    let over = h.get_by_role_and_label(Role::Tab, "b.pdf").rect().center();
++    h.event(egui::Event::PointerMoved(over));
++    h.run_steps(1);
++    for _ in 0..3 {
++        h.event(egui::Event::MouseWheel {
++            unit: egui::MouseWheelUnit::Line,
++            delta: egui::vec2(0.0, 1.0),
++            phase: egui::TouchPhase::Move,
++            modifiers: Modifiers::NONE,
++            source: egui::MouseWheelSource::Unknown,
++        });
++    }
++    // The harness gives each notch its own pass, a quarter second apart: closer than the rest between steps.
++    h.run_steps(3);
++    let moved = before - h.state().active.expect("a document is in front");
++    assert!((1..3).contains(&moved), "three quick notches bring fewer documents than notches to the front, but at least one ({moved})");
 +}
 +
 +#[test]
